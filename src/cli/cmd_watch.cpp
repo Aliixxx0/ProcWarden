@@ -40,15 +40,30 @@ int cmd_watch(const std::vector<std::string>& args) {
     sig_term.install(SIGTERM);
 
     StatusTable copy {};
+    uint32_t last_sample = 0;
+    int stale_ticks = 0;
     while (!sig_int.raised() && !sig_term.raised()) {
         if (!client.value().refresh(copy)) {
             cli_sleep_ms(interval);
             continue;
         }
+        // The daemon recreates the segment on restart; detect a frozen
+        // sample counter and re-attach instead of streaming stale data.
+        if (copy.header.sample_no == last_sample) {
+            if (++stale_ticks >= 4) {
+                client.value().reopen();
+                stale_ticks = 0;
+            }
+        } else {
+            last_sample = copy.header.sample_no;
+            stale_ticks = 0;
+        }
         if (json) {
-            std::fputs(status_to_json(copy).c_str(), stdout);
-            std::fputc('\n', stdout);
-            std::fflush(stdout);
+            // The IDE reads this through a pipe: exit cleanly on EPIPE.
+            const std::string line = status_to_json(copy) + "\n";
+            if (std::fwrite(line.data(), 1, line.size(), stdout) != line.size() ||
+                std::fflush(stdout) != 0)
+                break;
         } else {
             draw_dashboard(copy);
         }

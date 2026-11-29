@@ -24,6 +24,7 @@ public:
 
     int id() const { return id_; }
     std::size_t size() const { return size_; }
+    key_t key() const { return key_; }
 
     Result<void*> attach(bool readonly);
     void detach();
@@ -33,6 +34,7 @@ private:
     int id_ = -1;
     void* addr_ = nullptr;
     std::size_t size_ = 0;
+    key_t key_ = -1;
 };
 
 }  // namespace pw

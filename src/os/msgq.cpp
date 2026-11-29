@@ -13,6 +13,7 @@ Result<MsgQueue> MsgQueue::create(key_t key, int perm) {
     if (id < 0) return Result<MsgQueue>::err(errno, "msgget(create)");
     MsgQueue q;
     q.id_ = id;
+    q.key_ = key;
     return q;
 }
 
@@ -22,6 +23,7 @@ Result<MsgQueue> MsgQueue::open(key_t key) {
     if (id < 0) return Result<MsgQueue>::err(errno, "msgget(open)");
     MsgQueue q;
     q.id_ = id;
+    q.key_ = key;
     return q;
 }
 

@@ -56,6 +56,33 @@ Result<Client> Client::connect(bool need_shm) {
     return c;
 }
 
+bool Client::reopen() {
+    auto keys = ipc_keys();
+    if (!keys.ok()) return false;
+
+    auto q = MsgQueue::open(keys.value().queue_key);
+    if (!q.ok()) return false;
+    queue = std::move(q.value());
+
+    if (table != nullptr) {
+        auto s = ShmSegment::open(keys.value().shm_key);
+        if (!s.ok()) {
+            table = nullptr;
+            return false;
+        }
+        auto mapped = s.value().attach(true);
+        if (!mapped.ok()) {
+            table = nullptr;
+            return false;
+        }
+        ShmSegment previous = std::move(shm);  // detaches the old mapping
+        shm = std::move(s.value());
+        (void)previous;
+        table = static_cast<StatusTable*>(mapped.value());
+    }
+    return true;
+}
+
 Result<PwMsg> Client::request(PwMsg msg, int timeout_ms) {
     // Drop replies from a previous timed-out request.
     PwMsg stale {};
@@ -67,7 +94,14 @@ Result<PwMsg> Client::request(PwMsg msg, int timeout_ms) {
     msg.client_pid = static_cast<int32_t>(getpid());
     msg.mtype = kMtypeNormal;
     auto sent = queue.send(&msg, sizeof(msg), msg.mtype, IPC_NOWAIT);
-    if (!sent.ok()) return Result<PwMsg>::err(sent.error().code, sent.error().context);
+    if (!sent.ok()) {
+        // The daemon restarted: our msqid is stale. Reopen by key and retry.
+        if (!reopen())
+            return Result<PwMsg>::err(sent.error().code, sent.error().context);
+        sent = queue.send(&msg, sizeof(msg), msg.mtype, IPC_NOWAIT);
+        if (!sent.ok())
+            return Result<PwMsg>::err(sent.error().code, sent.error().context);
+    }
 
     const uint64_t deadline =
         now_usec() + static_cast<uint64_t>(std::max(timeout_ms, 1)) * 1000ull;
@@ -120,55 +154,6 @@ std::string hash_hex(uint64_t hash) {
     char buf[24];
     std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(hash));
     return buf;
-}
-
-std::string status_to_json(const StatusTable& t) {
-    nlohmann::json j;
-    j["sample_no"] = t.header.sample_no;
-    j["t_usec"] = t.header.t_usec;
-    j["band"] = band_str(static_cast<Band>(t.sys.band));
-    j["enforce"] = t.sys.enforce != 0;
-    j["pressure"] = pressure_name(t.sys.pressure_level);
-    j["total"] = t.sys.total;
-    j["used"] = t.sys.used;
-    j["swap_used"] = t.sys.swap_used;
-    j["swap_total"] = t.sys.swap_total;
-    j["processes"] = t.sys.processes;
-    j["normal"] = {{"low_gb", t.normal.low_gb},
-                   {"high_gb", t.normal.high_gb},
-                   {"mode", t.normal.mode == 0 ? "auto" : "manual"}};
-
-    nlohmann::json sessions = nlohmann::json::array();
-    for (const auto& s : t.sessions) {
-        if (s.id == 0) continue;
-        sessions.push_back({{"id", s.id},
-                            {"tool", s.tool},
-                            {"project", s.project},
-                            {"state", session_state_name(static_cast<SessionState>(s.state))},
-                            {"members", s.members},
-                            {"footprint", s.footprint},
-                            {"rss_upper", s.rss_upper},
-                            {"usual_gb", s.usual_gb},
-                            {"ratio", s.ratio},
-                            {"owner_alive", s.owner_alive != 0}});
-    }
-    j["sessions"] = std::move(sessions);
-
-    nlohmann::json agents = nlohmann::json::array();
-    for (const auto& a : t.agents) {
-        if (a.sess_id == 0) continue;
-        agents.push_back({{"sess_id", a.sess_id},
-                          {"phase", phase_name(static_cast<Phase>(a.phase))},
-                          {"status", a.status == 0 ? "active" : (a.status == 1 ? "idle" : "done")},
-                          {"footprint", a.footprint},
-                          {"idle_bytes", a.idle_bytes}});
-    }
-    j["agents"] = std::move(agents);
-
-    j["cleanup"] = {{"hash", hash_hex(t.cleanup.plan_hash)},
-                    {"state", static_cast<int>(t.cleanup.state)},
-                    {"count", t.cleanup.count}};
-    return j.dump();
 }
 
 void print_status_line(const StatusTable& t) {

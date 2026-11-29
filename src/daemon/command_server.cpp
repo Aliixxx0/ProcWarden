@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -63,6 +64,13 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
                     (s.state == SessionState::Detached && !s.members.empty()))
                     ++active;
 
+            // Queued launchers that vanished without cancelling must not
+            // hold their slot forever.
+            st.admit_queue.erase(
+                std::remove_if(st.admit_queue.begin(), st.admit_queue.end(),
+                               [](int32_t pid) { return pid <= 0 || kill(pid, 0) != 0; }),
+                st.admit_queue.end());
+
             auto it = std::find(st.admit_queue.begin(), st.admit_queue.end(), msg.client_pid);
             if (it == st.admit_queue.end()) {
                 st.admit_queue.push_back(msg.client_pid);
@@ -92,6 +100,17 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
             sync_registry_locked(st);
             PW_LOG(LogLevel::Info, "admit", project.c_str(), "admit", "session %d", s.id);
             reply(st, msg, kReplyAdmit, "admitted", 0, s.id);
+            return;
+        }
+
+        case OP_CANCEL: {
+            // Lab 6: the cancelled launcher left the queue; nothing else.
+            LockGuard guard(st.mu);
+            auto it = std::find(st.admit_queue.begin(), st.admit_queue.end(), msg.client_pid);
+            if (it != st.admit_queue.end()) st.admit_queue.erase(it);
+            PW_LOG(LogLevel::Info, "admit", "-", "cancel",
+                   "queue length %zu", st.admit_queue.size());
+            reply(st, msg, kReplyOk, "cancelled");
             return;
         }
 
@@ -178,7 +197,7 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
         case OP_RESUME:
         case OP_RENICE: {
             LockGuard guard(st.mu);
-            Session* s = find_session(st, msg.sess_id);
+            Session* s = resolve_session(st, msg.sess_id, msg.root_pid);
             if (s == nullptr) {
                 reply(st, msg, kReplyRefused, "unknown session");
                 return;
@@ -202,7 +221,7 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
 
         case OP_SET_BUDGET: {
             LockGuard guard(st.mu);
-            Session* s = find_session(st, msg.sess_id);
+            Session* s = resolve_session(st, msg.sess_id, msg.root_pid);
             if (s == nullptr) {
                 reply(st, msg, kReplyRefused, "unknown session");
                 return;

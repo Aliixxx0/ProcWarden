@@ -11,7 +11,8 @@ namespace pw {
 int cmd_ctl(const std::vector<std::string>& args) {
     if (args.empty()) {
         std::fprintf(stderr,
-                     "usage: procwarden ctl <kill|pause|resume|renice|budget|adopt> <session>\n");
+                     "usage: procwarden ctl <kill|pause|resume|renice|budget|adopt> "
+                     "<session|pid|pid:N> [--confirm]\n");
         return 2;
     }
 
@@ -68,12 +69,23 @@ int cmd_ctl(const std::vector<std::string>& args) {
         msg_set_text(msg, tool + "|" + project + "|" + path + "|" + pgid);
     } else {
         if (target.empty()) {
-            std::fprintf(stderr, "procwarden ctl: session id required\n");
+            std::fprintf(stderr, "procwarden ctl: session id or pid required\n");
             return 2;
         }
-        const int32_t sess = static_cast<int32_t>(std::atoi(target.c_str()));
+        // <session>, <pid> or pid:<pid>. The daemon resolves a bare number
+        // as a session id first, then as a member pid.
+        std::string number = target;
+        if (number.rfind("pid:", 0) == 0) number = number.substr(4);
+        bool digits = !number.empty();
+        for (char c : number)
+            if (c < '0' || c > '9') digits = false;
+        if (!digits) {
+            std::fprintf(stderr, "procwarden ctl: bad session/pid '%s'\n", target.c_str());
+            return 2;
+        }
+        const int32_t sess = static_cast<int32_t>(std::atoi(number.c_str()));
         if (sess <= 0) {
-            std::fprintf(stderr, "procwarden ctl: bad session id '%s'\n", target.c_str());
+            std::fprintf(stderr, "procwarden ctl: bad session/pid '%s'\n", target.c_str());
             return 2;
         }
 
@@ -104,6 +116,7 @@ int cmd_ctl(const std::vector<std::string>& args) {
             return 2;
         }
         msg.sess_id = sess;
+        msg.root_pid = sess;  // pid hint when the id is a process, not a session
     }
 
     auto reply = client.value().request(msg, 2000);

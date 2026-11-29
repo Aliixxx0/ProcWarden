@@ -20,6 +20,8 @@ public:
 
     int id() const { return id_; }
     bool valid() const { return id_ >= 0; }
+    // The key survives a daemon restart; the id does not. Clients reopen by key.
+    key_t key() const { return key_; }
 
     Result<long> send(const void* data, std::size_t size, long mtype, int flags = 0);
     Result<long> recv(void* buf, std::size_t size, long msgtyp, int flags);
@@ -29,6 +31,7 @@ public:
 
 private:
     int id_ = -1;
+    key_t key_ = -1;
 };
 
 }  // namespace pw
