@@ -67,3 +67,9 @@ if(TEST_SOURCES)
     DEPENDS pw-tests
     COMMENT "Run unit tests")
 endif()
+
+# Phase 13: evaluation report over `procwardend --record` output.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/eval.cpp)
+  add_executable(pw-eval tools/eval.cpp)
+  target_link_libraries(pw-eval PRIVATE pw_core)
+endif()

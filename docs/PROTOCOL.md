@@ -17,13 +17,27 @@ lab machines) is small.
 | `op` | operation (`REGISTER`, `HEARTBEAT`, …) |
 | `client_pid` | sender pid (used as reply `mtype`) |
 | `sess_id` | session id, 0 if unknown |
+| `root_pid` | `REGISTER`: root child pid. Control ops: pid hint so `<pid>` works as a target |
 | `a`, `b` | small integer arguments (reply code, flags) |
 | `c` | 64-bit argument (bytes, start-time usec, plan hash) |
 | `text[168]` | project path, label, phase, error text |
 
+Argument conventions per operation:
+
+| Op | `text` | `a` | `b` | `c` |
+|---|---|---|---|---|
+| `ADMIT_REQ` | `path \x1f name \x1f tool \x1f phase \x1f detach-policy` | bit0 = `--pausable` | 1 when the tool is a sim | budget bytes |
+| `REGISTER` | `owner_start_sec,owner_start_usec` | pgid | root start usec | root start sec |
+| `DETACHED` | detach policy (`stop`, `keep`, `stop10m`) | — | — | — |
+| `ADOPT` | `tool \| project \| path \| pgid` | — | — | — |
+| `REPLY` | message (error text, plan summary) | reply code (§5) | extra (position, item count) | hash / result |
+
 The daemon reads with `msgrcv(q, &m, SZ, -2, 0)`: a negative `msgtyp` returns
 the lowest type first, so URGENT (KILL, CANCEL, APPROVE_CLEANUP) is served
-before NORMAL requests. Replies use `mtype = client_pid`.
+before NORMAL requests. **macOS implements the negative `msgtyp` as an upper
+bound in FIFO order**, so `MsgQueue::recv()` probes types `1..|msgtyp|`
+non-blocking first; see `docs/DEVIATIONS.md` DEV-001. Replies use
+`mtype = client_pid`.
 
 ## 2. Shared-memory status table (Lab 6)
 
@@ -69,6 +83,19 @@ when stdout closes (`EPIPE`).
 `pressure` is one of `normal`, `warning`, `critical`. `band` is one of
 `GREEN`, `YELLOW`, `ORANGE`, `RED`.
 
+The stream is a superset of the example above so one reader can drive every
+command; the extra keys are:
+
+| Key | Meaning |
+|---|---|
+| `sample_no`, `t_usec`, `enforce` | sequence/time of the sample, and whether automatic enforcement is on |
+| `total`, `used`, `swap_used`, `swap_total`, `swap_mb` | raw byte counts behind `ram`/`swap` |
+| `normal.mode` | `auto` (learned) or `manual` |
+| `sessions[].id`, `.state`, `.members`, `.footprint`, `.owner_alive` | targets for `ctl` and for the panel |
+| `agents[].sess_id`, `.footprint`, `.idle_bytes` | lane rows |
+| `procs[]`, `escaped` | the §2 process rows and how many of them left the session pgid |
+| `cleanup.hash`, `.state`, `.count` | the approval token and its state |
+
 ## 4. Project folder `.procwarden/`
 
 | File | Content |
@@ -76,12 +103,20 @@ when stdout closes (`EPIPE`).
 | `settings.json` | watch list, normal range, alerts, cleanup permission, enforce |
 | `sessions.json` | sessions the user chose to watch |
 | `cleanup-rules.json` | phase patterns, cache locations and clear commands, never-touch list |
-| `history/YYYY-MM-DD.jsonl` | one line per 10 s: totals and per-session footprint |
+| `history/YYYY-MM-DD.jsonl` | one line per 10 s: totals and per-session lanes |
 
 `storage:"local"` keeps the folder in the project `.gitignore`;
 `storage:"shared"` removes that line but keeps `.procwarden/history/` ignored.
 
-## 5. Reply codes
+## 5. Recording (`procwardend --record file.csv`)
+
+One row per 1 s sample, used by `pw-eval` (`docs/EVALUATION.md`):
+
+```
+t,used_gb,total_gb,swap_gb,normal_high_gb,pressure,swapout,band,actions,escaped,members
+```
+
+## 6. Reply codes
 
 | Code | Meaning |
 |---|---|
@@ -93,3 +128,13 @@ when stdout closes (`EPIPE`).
 | 5 | ERROR (text carries the message) |
 | 6 | STALE_HASH (cleanup approval rejected) |
 | 7 | BUSY |
+
+## 7. CLI exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 75 | `run`: daemon unreachable, admission refused, or the `--wait` window expired while queued (`EX_TEMPFAIL`) |
+| 130 | `run`: interrupted (`SIGINT`) while queued — `CANCEL` is sent URGENT |
+| 127 | `run`: the workload could not be `execvp`ed (errno reported on stderr) |
+| 128+*n* | the workload was killed by signal *n* |
