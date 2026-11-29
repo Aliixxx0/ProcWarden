@@ -49,12 +49,19 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
     switch (msg.op) {
         case OP_ADMIT_REQ: {
             LockGuard guard(st.mu);
-            const std::string path = msg_text(msg);
+            // text = path \x1f name \x1f tool \x1f phase \x1f detach policy
+            const std::vector<std::string> parts = split(msg_text(msg), '\x1f');
+            const std::string path = parts.empty() ? std::string() : parts[0];
+            const std::string name = parts.size() > 1 ? parts[1] : std::string();
+            const std::string tool = parts.size() > 2 ? parts[2] : std::string();
+            const std::string policy = parts.size() > 4 ? parts[4] : std::string("keep");
             const std::string project = base_name(path);
 
             int active = 0;
             for (const auto& s : st.sessions)
-                if (s.state != SessionState::Done) ++active;
+                if (s.state == SessionState::Active ||
+                    (s.state == SessionState::Detached && !s.members.empty()))
+                    ++active;
 
             auto it = std::find(st.admit_queue.begin(), st.admit_queue.end(), msg.client_pid);
             if (it == st.admit_queue.end()) {
@@ -72,11 +79,15 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
             st.admit_queue.erase(st.admit_queue.begin());
             Session s;
             s.id = st.next_session_id++;
-            s.tool = msg.b == 1 ? "sim" : "opencode";
+            s.tool = !tool.empty() ? tool : (msg.b == 1 ? "sim" : "opencode");
             s.project = project;
             s.project_path = path;
+            s.name = name;
             s.owner_pid = msg.client_pid;
             s.state = SessionState::Active;
+            s.on_detach = parse_detach(policy);
+            s.pausable = (msg.a & 1) != 0;
+            if (msg.c > 0) s.budget_bytes = static_cast<uint64_t>(msg.c);
             st.sessions.push_back(s);
             sync_registry_locked(st);
             PW_LOG(LogLevel::Info, "admit", project.c_str(), "admit", "session %d", s.id);
@@ -232,6 +243,9 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
             {
                 LockGuard guard(st.mu);
                 st.pending.plan = plan;
+                st.pending.identity_hash = item_identity_hash(plan.items);
+                st.pending.include_ram = ram;
+                st.pending.include_disk = disk;
                 st.pending.created_usec = now_usec();
                 st.cleanup_visible_hash = plan.hash;
                 status_begin_write(st.table);
@@ -245,20 +259,43 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
         }
 
         case OP_APPROVE_CLEANUP: {
-            LockGuard guard(st.mu);
             const uint64_t hash = static_cast<uint64_t>(msg.c);
-            if (st.pending.plan.items.empty() || st.pending.plan.hash != hash) {
-                reply(st, msg, kReplyStaleHash, "plan changed; replan");
-                return;
+            bool ram = true;
+            bool disk = true;
+            {
+                LockGuard guard(st.mu);
+                if (st.pending.plan.items.empty() || st.pending.plan.hash != hash) {
+                    reply(st, msg, kReplyStaleHash, "plan changed; replan");
+                    return;
+                }
+                ram = st.pending.include_ram;
+                disk = st.pending.include_disk;
             }
-            status_begin_write(st.table);
-            st.table->cleanup.state = static_cast<uint8_t>(CleanupState::Clearing);
-            status_end_write(st.table);
 
-            Job job;
-            job.kind = Job::Kind::Cleanup;
-            job.plan = st.pending.plan;
-            enqueue_locked(st, job);
+            // Re-plan before executing: the approval is a token for a set of
+            // items, not for a snapshot of their sizes. If the item set moved
+            // on, reject and ask the user to look again.
+            CleanupInput input = build_cleanup_input(st, ram, disk);
+            CleanupPlan fresh = plan_cleanup(input);
+            {
+                LockGuard guard(st.mu);
+                if (item_identity_hash(fresh.items) != st.pending.identity_hash) {
+                    reply(st, msg, kReplyStaleHash, "plan changed; replan");
+                    return;
+                }
+                st.pending.plan = fresh;
+                st.pending.identity_hash = item_identity_hash(fresh.items);
+                st.cleanup_visible_hash = fresh.hash;
+                status_begin_write(st.table);
+                fill_status_cleanup(st.table->cleanup, fresh);
+                st.table->cleanup.state = static_cast<uint8_t>(CleanupState::Clearing);
+                status_end_write(st.table);
+
+                Job job;
+                job.kind = Job::Kind::Cleanup;
+                job.plan = fresh;
+                enqueue_locked(st, job);
+            }
             PW_LOG(LogLevel::Warn, "cleanup", "-", "approve", "hash %016llx approved",
                    static_cast<unsigned long long>(hash));
             reply(st, msg, kReplyOk, "cleanup started");

@@ -24,6 +24,7 @@ struct PortInfo {
     int32_t sess_id = 0;
     uint64_t bytes = 0;
     std::string project;
+    bool leftover = false;  // registered session is OWNER_LOST / detached
 };
 
 struct CleanupItem {
@@ -34,6 +35,7 @@ struct CleanupItem {
     int32_t sess_id = 0;
     std::vector<ProcRef> pids;
     std::string command;  // disk items: run this (or empty -> safe rm -rf)
+    bool whole_session = false;  // safe to signal the process group
 };
 
 struct CleanupInput {
@@ -59,6 +61,10 @@ CleanupPlan plan_cleanup(const CleanupInput& in);
 
 // SHA-256 over a canonical serialization; first 8 bytes as a uint64.
 uint64_t plan_hash(const std::vector<CleanupItem>& items);
+
+// Identity-only hash: kind, label, detail, session, pids and command. Sizes
+// drift every sample, so approval compares this and executes a fresh plan.
+uint64_t item_identity_hash(const std::vector<CleanupItem>& items);
 
 std::string plan_summary(const CleanupPlan& p);
 

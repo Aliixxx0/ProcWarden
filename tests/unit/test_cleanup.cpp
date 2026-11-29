@@ -34,8 +34,19 @@ pw::Session active_session() {
     s.id = 1;
     s.project = "app";
     s.state = pw::SessionState::Active;
+    s.done_phase_mask = 1u << (static_cast<uint32_t>(pw::Phase::Test) - 1u);
     s.members.push_back(member(101, pw::Phase::Test, 2ull << 30, true));
     s.members.push_back(member(102, pw::Phase::Build, 3ull << 30, false));
+    return s;
+}
+
+pw::Session owner_lost_session() {
+    pw::Session s;
+    s.id = 3;
+    s.project = "server";
+    s.state = pw::SessionState::OwnerLost;
+    s.members.push_back(member(300, pw::Phase::Test, 1ull << 20, false));
+    s.members.push_back(member(301, pw::Phase::None, 1ull << 20, false));
     return s;
 }
 
@@ -79,7 +90,7 @@ TEST_CASE("planner includes done sessions and idle lanes only") {
 
 TEST_CASE("leftover servers are included, managed ports are not") {
     pw::CleanupInput in;
-    in.sessions = {active_session()};
+    in.sessions = {active_session(), owner_lost_session()};
     in.include = {"leftover_servers"};
     in.include_ram = true;
     in.include_disk = false;
@@ -87,8 +98,10 @@ TEST_CASE("leftover servers are included, managed ports are not") {
     pw::PortInfo leftover;
     leftover.port = 3128;
     leftover.pid = 300;
-    leftover.sess_id = 0;
+    leftover.sess_id = 3;
+    leftover.project = "server";
     leftover.bytes = 5000;
+    leftover.leftover = true;
     in.ports.push_back(leftover);
 
     pw::PortInfo managed;
@@ -97,15 +110,32 @@ TEST_CASE("leftover servers are included, managed ports are not") {
     managed.sess_id = 1;
     in.ports.push_back(managed);
 
+    // An unmanaged listener is never a candidate, even with consent.
+    pw::PortInfo unmanaged;
+    unmanaged.port = 9000;
+    unmanaged.pid = 999;
+    unmanaged.sess_id = 0;
+    in.ports.push_back(unmanaged);
+
     const auto plan = pw::plan_cleanup(in);
     bool has_leftover = false;
     bool has_managed = false;
+    bool has_unmanaged = false;
     for (const auto& item : plan.items) {
         if (item.label.find(":3128") != std::string::npos) has_leftover = true;
         if (item.label.find(":5173") != std::string::npos) has_managed = true;
+        if (item.label.find(":9000") != std::string::npos) has_unmanaged = true;
     }
     CHECK(has_leftover);
     CHECK_FALSE(has_managed);
+    CHECK_FALSE(has_unmanaged);
+
+    // The port pid is not counted twice in the owner-lost session item.
+    for (const auto& item : plan.items) {
+        if (item.label.find("session server") == std::string::npos) continue;
+        REQUIRE(item.pids.size() == 1);
+        CHECK(item.pids[0].pid == 301);
+    }
 }
 
 TEST_CASE("cache classes follow cleanup.include") {

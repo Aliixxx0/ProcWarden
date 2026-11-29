@@ -152,8 +152,14 @@ TEST_CASE("idle detection needs a done lane and 30 unchanged seconds") {
     }
     CHECK(saw);
 
-    // CPU moved -> no longer idle.
-    const auto snap2 = S({P(100, 1, 100), P(101, 100, 100, 1, 900)});
+    // Scheduler noise (a few microseconds) is not work.
+    const auto snap_noise = S({P(100, 1, 100), P(101, 100, 100, 1, 500 + 900)});
+    auto r_noise = pw::update_membership(s, snap_noise, rules(), 30, 40'000'000, nullptr);
+    for (const auto& x : r_noise.members)
+        if (x.pid == 101) CHECK(x.idle);
+
+    // Real CPU movement (6 ms) -> no longer idle.
+    const auto snap2 = S({P(100, 1, 100), P(101, 100, 100, 1, 6'000'500)});
     auto r2 = pw::update_membership(s, snap2, rules(), 30, 40'000'000, nullptr);
     for (const auto& x : r2.members)
         if (x.pid == 101) CHECK_FALSE(x.idle);

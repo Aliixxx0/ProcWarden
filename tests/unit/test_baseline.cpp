@@ -42,6 +42,22 @@ TEST_CASE("normal range uses p10/p90 once enough history exists") {
     CHECK_FALSE(pw::in_range(9.0, r));
 }
 
+TEST_CASE("normal range rounds outward to half a gigabyte") {
+    pw::Config cfg;
+    cfg.baseline_min_hours = 1;
+
+    // p10 ~ 5.48, p90 ~ 8.52 -> 5.0 .. 9.0
+    std::vector<double> samples;
+    for (int i = 0; i < 400; ++i) {
+        const double t = static_cast<double>(i) / 399.0;
+        samples.push_back(5.1 + t * 3.8);
+    }
+    const auto r = pw::normal_range(samples, cfg);
+    CHECK(r.have_data);
+    CHECK(r.low_gb == doctest::Approx(5.0));
+    CHECK(r.high_gb == doctest::Approx(9.0));
+}
+
 TEST_CASE("manual mode ignores learned data") {
     pw::Config cfg;
     cfg.normal_mode = pw::NormalMode::Manual;

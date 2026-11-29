@@ -29,36 +29,57 @@ void signal_session(const Session& s, int sig) {
 
 void terminate_session(DaemonState& st, const Session& s) {
     auto snap = snapshot();
-    std::vector<int32_t> pids;
+    std::vector<Member> live;
     if (snap.ok()) {
         for (const auto& m : s.members) {
             if (!safe_pid(m.pid)) continue;
             if (identity_alive(snap.value(), m.pid, m.start_sec, m.start_usec))
-                pids.push_back(m.pid);
+                live.push_back(m);
         }
     }
 
+    // Lab 5: SIGTERM, then SIGCONT so stopped members can act on it.
     signal_session(s, SIGTERM);
+    signal_session(s, SIGCONT);
     PW_LOG(LogLevel::Warn, "enforce", s.project.c_str(), "SIGTERM",
-           "session %d: %zu members (pgid %d)", s.id, pids.size(), s.pgid);
+           "session %d: %zu members (pgid %d)", s.id, live.size(), s.pgid);
 
     const uint64_t grace =
         static_cast<uint64_t>(std::max(st.cfg.grace_ms, 0)) * 1000ull;
     const uint64_t deadline = now_usec() + grace;
     while (now_usec() < deadline) {
+        auto now_snap = snapshot();
+        if (!now_snap.ok()) break;
         bool any_alive = false;
-        for (int32_t pid : pids)
-            if (kill(pid, 0) == 0) any_alive = true;
+        for (const auto& m : live)
+            if (identity_alive(now_snap.value(), m.pid, m.start_sec, m.start_usec))
+                any_alive = true;
         if (!any_alive) break;
-        sleep_ms(100);
+        sleep_ms(static_cast<int>(std::max(st.cfg.poll_ms, 50)));
     }
 
-    signal_session(s, SIGKILL);
+    // Re-verify before SIGKILL. Escapees are signalled individually; the
+    // group is signalled only while a verified member still belongs to it.
+    auto final_snap = snapshot();
+    bool group_alive = false;
+    if (final_snap.ok()) {
+        for (const auto& m : live) {
+            if (!identity_alive(final_snap.value(), m.pid, m.start_sec, m.start_usec))
+                continue;
+            kill(m.pid, SIGKILL);
+            if (s.pgid > 1 && m.pgid == s.pgid) group_alive = true;
+        }
+    }
+    if (group_alive && s.pgid > 1 && s.pgid != static_cast<int32_t>(getpgrp()))
+        kill(-s.pgid, SIGKILL);
     PW_LOG(LogLevel::Warn, "enforce", s.project.c_str(), "SIGKILL",
            "session %d after %d ms", s.id, st.cfg.grace_ms);
 }
 
 void renice_session(const Session& s, int nice_value) {
+    // Lab 3: the whole workload group, then each member (escapees included).
+    if (s.pgid > 1 && s.pgid != static_cast<int32_t>(getpgrp()))
+        setpriority(PRIO_PGRP, static_cast<id_t>(s.pgid), nice_value);
     for (const auto& m : s.members) {
         if (!safe_pid(m.pid)) continue;
         setpriority(PRIO_PROCESS, static_cast<id_t>(m.pid), nice_value);

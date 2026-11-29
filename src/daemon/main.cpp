@@ -25,6 +25,13 @@ namespace {
 
 std::string state_to_string(SessionState s) { return session_state_name(s); }
 
+SessionState state_from_string(const std::string& s) {
+    if (s == "detached") return SessionState::Detached;
+    if (s == "owner_lost") return SessionState::OwnerLost;
+    if (s == "done") return SessionState::Done;
+    return SessionState::Active;
+}
+
 }  // namespace
 
 Session* find_session(DaemonState& st, int32_t id) {
@@ -96,8 +103,11 @@ void sync_registry_locked(DaemonState& st) {
         e.tool = s.tool;
         e.project = s.project;
         e.project_path = s.project_path;
+        e.name = s.name;
         e.state = state_to_string(s.state);
         e.on_detach = detach_name(s.on_detach);
+        e.phase_mask = s.phase_mask;
+        e.pausable = s.pausable;
         reg.entries.push_back(std::move(e));
     }
     st.registry = std::move(reg);
@@ -213,6 +223,7 @@ int main(int argc, char** argv) {
         s.tool = e.tool;
         s.project = e.project;
         s.project_path = e.project_path;
+        s.name = e.name;
         s.pgid = e.pgid;
         s.root_pid = e.root_pid;
         s.root_start_sec = e.root_start_sec;
@@ -221,9 +232,10 @@ int main(int argc, char** argv) {
         s.owner_start_sec = e.owner_start_sec;
         s.owner_start_usec = e.owner_start_usec;
         s.budget_bytes = e.budget_bytes;
-        s.state = e.state == "detached" ? SessionState::Detached : SessionState::Active;
+        s.state = state_from_string(e.state);
         s.on_detach = parse_detach(e.on_detach);
-        s.pausable = s.on_detach != DetachPolicy::Keep;
+        s.pausable = e.pausable || s.on_detach != DetachPolicy::Keep;
+        s.phase_mask = e.phase_mask;
         st.sessions.push_back(std::move(s));
         if (e.sess_id >= st.next_session_id) st.next_session_id = e.sess_id + 1;
     }

@@ -32,9 +32,11 @@ NormalRange normal_range(const std::vector<double>& used_gb, const Config& cfg) 
 
     const double low = percentile(used_gb, 10.0);
     const double high = percentile(used_gb, 90.0);
-    r.low_gb = std::floor(low * 10.0) / 10.0;
-    r.high_gb = std::ceil(high * 10.0) / 10.0;
-    if (r.high_gb <= r.low_gb) r.high_gb = r.low_gb + 0.1;
+    // The brief rounds the normal range to 0.5 GB, outward so the learned
+    // range never hides a real excursion.
+    r.low_gb = std::floor(low * 2.0) / 2.0;
+    r.high_gb = std::ceil(high * 2.0) / 2.0;
+    if (r.high_gb <= r.low_gb) r.high_gb = r.low_gb + 0.5;
     r.have_data = true;
     return r;
 }

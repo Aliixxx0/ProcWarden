@@ -19,6 +19,8 @@ struct Member {
     Phase phase = Phase::None;
     bool escaped = false;       // pgid differs from the session pgid
     bool idle = false;
+    bool is_sim = false;        // comm matches the pw-sim workload
+    bool leader = false;        // the session root (a phase leader)
     uint64_t idle_since_usec = 0;
     uint64_t footprint = 0;
     uint64_t rss = 0;
@@ -32,6 +34,7 @@ struct Session {
     std::string tool = "opencode";
     std::string project;
     std::string project_path;
+    std::string name;  // optional --session NAME label
     int32_t pgid = 0;
     int32_t root_pid = 0;
     uint64_t root_start_sec = 0;
