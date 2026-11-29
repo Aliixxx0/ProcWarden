@@ -13,6 +13,8 @@
 namespace pw {
 namespace {
 
+constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+
 bool safe_pid(int32_t pid) {
     return pid > 1 && pid != static_cast<int32_t>(getpid()) &&
            pid != static_cast<int32_t>(getppid());
@@ -21,10 +23,17 @@ bool safe_pid(int32_t pid) {
 void signal_session(const Session& s, int sig) {
     const bool can_group = s.pgid > 1 && s.pgid != static_cast<int32_t>(getpgrp()) &&
                            s.pgid != static_cast<int32_t>(getpid());
-    if (can_group) kill(-s.pgid, sig);
+    if (can_group && kill(-s.pgid, sig) != 0 && errno == EPERM)
+        PW_LOG(LogLevel::Warn, "enforce", s.project.c_str(), "EPERM",
+               "group %d refuses signal %d", s.pgid, sig);
 
-    for (const auto& m : s.members)
-        if (safe_pid(m.pid)) kill(m.pid, sig);
+    for (const auto& m : s.members) {
+        if (!safe_pid(m.pid)) continue;
+        if (kill(m.pid, sig) != 0 && errno == EPERM)
+            // Lab 5: EPERM means another uid owns it - log it and skip.
+            PW_LOG(LogLevel::Warn, "enforce", s.project.c_str(), "EPERM",
+                   "pid %d not ours, skipped", m.pid);
+    }
 }
 
 void terminate_session(DaemonState& st, const Session& s) {
@@ -108,7 +117,11 @@ void execute_job(DaemonState& st, Job& job) {
     }
 
     switch (job.kind) {
-        case Job::Kind::Terminate:
+        case Job::Kind::Terminate: {
+            uint64_t footprint = 0;
+            for (const auto& m : copy.members) footprint += m.footprint;
+            const auto mem_before = mem_sample();
+
             terminate_session(st, copy);
             {
                 LockGuard guard(st.mu);
@@ -120,7 +133,23 @@ void execute_job(DaemonState& st, Job& job) {
                     sync_registry_locked(st);
                 }
             }
+
+            // Phase 10: report the footprint before termination and the change
+            // in used RAM five seconds later as an estimate (never faked).
+            if (mem_before.ok()) {
+                sleep_ms(5000);
+                const auto mem_after = mem_sample();
+                if (mem_after.ok()) {
+                    const double freed =
+                        (static_cast<double>(mem_before.value().used) -
+                         static_cast<double>(mem_after.value().used)) / kGiB;
+                    PW_LOG(LogLevel::Info, "enforce", copy.project.c_str(), "freed",
+                           "footprint %.1f MB, ≈ %.1f GB (estimate)",
+                           static_cast<double>(footprint) / (1024.0 * 1024.0), freed);
+                }
+            }
             break;
+        }
         case Job::Kind::Pause:
             signal_session(copy, SIGSTOP);
             PW_LOG(LogLevel::Info, "enforce", copy.project.c_str(), "SIGSTOP",

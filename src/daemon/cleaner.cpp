@@ -120,10 +120,16 @@ bool terminate_refs(DaemonState& st, const std::vector<ProcRef>& refs, bool whol
     if (live.empty()) return true;
 
     // Lab 5: SIGTERM, then SIGCONT so a stopped process can act on it.
-    for (int32_t pgid : pgids) kill(-pgid, SIGTERM);
-    for (const auto& ref : live) kill(ref.pid, SIGTERM);
-    for (int32_t pgid : pgids) kill(-pgid, SIGCONT);
-    for (const auto& ref : live) kill(ref.pid, SIGCONT);
+    // EPERM means the pid is another uid's - log it and skip (invariant 7).
+    auto send = [&](int32_t pid, int sig, bool group) {
+        if (kill(group ? -pid : pid, sig) != 0 && errno == EPERM)
+            PW_LOG(LogLevel::Warn, "cleanup", "-", "EPERM", "%s %d not ours, skipped",
+                   group ? "group" : "pid", pid);
+    };
+    for (int32_t pgid : pgids) send(pgid, SIGTERM, true);
+    for (const auto& ref : live) send(ref.pid, SIGTERM, false);
+    for (int32_t pgid : pgids) send(pgid, SIGCONT, true);
+    for (const auto& ref : live) send(ref.pid, SIGCONT, false);
 
     const uint64_t grace =
         static_cast<uint64_t>(std::max(st.cfg.grace_ms, 0)) * 1000ull;
@@ -144,7 +150,7 @@ bool terminate_refs(DaemonState& st, const std::vector<ProcRef>& refs, bool whol
     if (!final_snap.ok()) return true;
     for (const auto& ref : live) {
         if (identity_alive(final_snap.value(), ref.pid, ref.start_sec, ref.start_usec))
-            kill(ref.pid, SIGKILL);
+            send(ref.pid, SIGKILL, false);
     }
     return true;
 }
