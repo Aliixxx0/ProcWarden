@@ -20,8 +20,8 @@ signals and pipes, and System V message queues and shared memory. `std::thread`,
 ```sh
 cmake --preset release          # or: debug, ubsan, tsan
 cmake --build --preset release
-./build/release/bin/pw-tests    # unit tests (doctest)
-bash tests/scenarios/run_all.sh # scenario tests (10 scripts, ~5 min)
+./build/release/bin/pw-tests    # unit tests (doctest), incl. tests/unit/lab_check.cpp
+bash tests/scenarios/run_all.sh # scenario tests (12 scripts, ~9 min)
 ```
 
 Binaries land in `build/<preset>/bin/`:
@@ -54,7 +54,7 @@ Binaries land in `build/<preset>/bin/`:
 
 # 4. clean up - plan first, approve with the plan hash
 ./build/release/bin/procwarden cleanup plan --ram-only
-./build/release/bin/procwarden cleanup apply <hash>
+./build/release/bin/procwarden cleanup approve <hash>       # (alias: apply)
 
 # 5. manual control
 ./build/release/bin/procwarden ctl pause 3
@@ -127,11 +127,16 @@ Full contract: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 ## Tests and evaluation
 
 * `pw-tests` — unit tests for samplers, membership, baselines, decision engine,
-  cleanup planner, config/IPC contracts, gitignore editing.
+  cleanup planner, config/IPC contracts, gitignore editing, and
+  `tests/unit/lab_check.cpp` (one case per lab mechanism: Lab 3
+  `fork`/`execvp`/`waitpid` decoding and exec-failure detection through a pipe,
+  Lab 4 threads, Lab 5 pipes/signals, Lab 6 queues/shm plus the measured
+  `msg_qbytes` and `shmmax`).
 * `tests/scenarios/*.sh` — end-to-end scripts: terminal close (SIGHUP), launcher
   `SIGKILL` → `OWNER_LOST`, daemon restart, `setsid` escape, unmanaged/identity
   guard, admission queue + timeouts, observe vs. enforce, stale-hash cleanup
-  rejection, the scaled demo, and the leak-rate evaluation.
+  rejection, launcher signals (exec failure, group stop), the scaled demo, and
+  the leak-rate evaluation.
 * `procwardend --record eval.csv` + `pw-eval --rates 10,50,100` produce
   [`docs/EVALUATION.md`](docs/EVALUATION.md) — false/missed triggers of the
   percentage rule and the combined rule against kernel ground truth, plus

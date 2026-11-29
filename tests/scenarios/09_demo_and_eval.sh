@@ -29,7 +29,7 @@ fi
 echo "$PLAN"
 
 [ -n "$HASH" ] || { fail "no hash"; exit 1; }
-"$BIN/procwarden" cleanup apply "$HASH"
+"$BIN/procwarden" cleanup approve "$HASH"
 sleep 12
 
 LINE="$(watch_json)"

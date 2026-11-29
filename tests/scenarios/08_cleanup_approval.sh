@@ -34,8 +34,8 @@ else
     fail "wrong hash accepted (rc=$RC, $OUT)"
 fi
 
-# (b) the real hash must run and free the idle lane
-OUT="$("$BIN/procwarden" cleanup apply "$HASH" 2>&1)"
+# (b) the real hash must run and free the idle lane (`approve` from the brief)
+OUT="$("$BIN/procwarden" cleanup approve "$HASH" 2>&1)"
 RC=$?
 if [ $RC -eq 0 ]; then
     pass "approved plan accepted ($HASH)"

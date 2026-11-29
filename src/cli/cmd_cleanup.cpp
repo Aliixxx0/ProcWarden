@@ -50,7 +50,7 @@ void print_plan(const StatusTable& t) {
     }
     std::printf("total: RAM %s, disk %s\n", fmt_bytes(ram).c_str(), fmt_bytes(disk).c_str());
     if (t.cleanup.state == static_cast<uint8_t>(CleanupState::Ready))
-        std::printf("approve with: procwarden cleanup apply %s\n",
+        std::printf("approve with: procwarden cleanup approve %s\n",
                     hash_hex(t.cleanup.plan_hash).c_str());
 }
 
@@ -58,7 +58,7 @@ void print_plan(const StatusTable& t) {
 
 int cmd_cleanup(const std::vector<std::string>& args) {
     if (args.empty()) {
-        std::fprintf(stderr, "usage: procwarden cleanup <plan|apply|status> [options]\n");
+        std::fprintf(stderr, "usage: procwarden cleanup <plan|approve|status> [options]\n");
         return 2;
     }
 
@@ -99,9 +99,10 @@ int cmd_cleanup(const std::vector<std::string>& args) {
         return 0;
     }
 
-    if (sub == "apply") {
+    // `approve` is the name in the brief; `apply` is kept as a synonym.
+    if (sub == "approve" || sub == "apply") {
         if (args.size() < 2) {
-            std::fprintf(stderr, "procwarden cleanup apply: plan hash required\n");
+            std::fprintf(stderr, "procwarden cleanup approve: plan hash required\n");
             return 2;
         }
         const uint64_t hash = std::strtoull(args[1].c_str(), nullptr, 16);
