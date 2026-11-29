@@ -40,6 +40,10 @@ struct WorkerSpec {
     int port = -1;  // -1 = no listener, 0 = ephemeral
 };
 
+// Set by main(); workers exec this program again with an explicit spec, so
+// their argv and environment (PW_PHASE) really come from an execve.
+const char* g_self = "pw-sim";
+
 void sleep_ms(int ms) {
     struct timespec ts {};
     ts.tv_sec = ms / 1000;
@@ -147,6 +151,71 @@ void worker(const WorkerSpec& spec, int report_fd) {
                                        static_cast<std::size_t>(kMiB));
     if (ok) munmap(mem, bytes);
     _exit(0);
+}
+
+// Workers exec this program again with an explicit spec. KERN_PROCARGS2 - the
+// daemon's tag reader - only shows the argv/environment an execve copied, so a
+// setenv() after a plain fork would be invisible: the demo's four lanes would
+// all look like one phase.
+[[noreturn]] void exec_worker(const WorkerSpec& spec, int report_fd) {
+    std::vector<std::string> args;
+    args.emplace_back(g_self);
+    args.emplace_back("__worker");
+    args.emplace_back("--mb");
+    args.push_back(std::to_string(spec.mb));
+    if (!spec.phase.empty()) {
+        args.emplace_back("--phase");
+        args.push_back(spec.phase);
+    }
+    args.emplace_back("--port");
+    args.push_back(std::to_string(spec.port));
+    args.emplace_back("--leak-mb");
+    args.push_back(std::to_string(spec.leak_mb));
+    if (spec.escape) args.emplace_back("--escape");
+    args.emplace_back("--report-fd");
+    args.push_back(std::to_string(report_fd));
+
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (auto& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+
+    execvp(argv[0], argv.data());
+    _exit(127);
+}
+
+// Entry point for `pw-sim __worker ...`.
+int run_worker(int argc, char** argv) {
+    WorkerSpec spec;
+    int report_fd = STDOUT_FILENO;
+    auto next = [&](int& i, const char* what) -> const char* {
+        if (i + 1 >= argc) {
+            std::fprintf(stderr, "pw-sim __worker: missing value for %s\n", what);
+            std::exit(2);
+        }
+        return argv[++i];
+    };
+    for (int i = 2; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--mb")
+            spec.mb = std::atol(next(i, "--mb"));
+        else if (a == "--phase")
+            spec.phase = next(i, "--phase");
+        else if (a == "--port")
+            spec.port = std::atoi(next(i, "--port"));
+        else if (a == "--leak-mb")
+            spec.leak_mb = std::atoi(next(i, "--leak-mb"));
+        else if (a == "--escape")
+            spec.escape = true;
+        else if (a == "--report-fd")
+            report_fd = std::atoi(next(i, "--report-fd"));
+        else {
+            std::fprintf(stderr, "pw-sim __worker: unknown option %s\n", a.c_str());
+            return 2;
+        }
+    }
+    worker(spec, report_fd);
+    return 0;
 }
 
 struct Options {
@@ -287,6 +356,9 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    g_self = argv[0];
+    if (std::string(argv[1]) == "__worker") return run_worker(argc, argv);
+
     Options opts;
     opts.profile = argv[1];
     if (opts.profile == "help" || opts.profile == "--help" || opts.profile == "-h") {
@@ -313,7 +385,20 @@ int main(int argc, char** argv) {
 
     std::vector<pid_t> pids;
     pids.reserve(specs.size());
+    const std::string inherited_phase = [] {
+        const char* v = getenv("PW_PHASE");
+        return std::string(v != nullptr ? v : "");
+    }();
     for (const auto& spec : specs) {
+        // PW_PHASE must be in the environment *before* the child execs:
+        // that is the only version the daemon can read back.
+        if (!spec.phase.empty())
+            setenv("PW_PHASE", spec.phase.c_str(), 1);
+        else if (inherited_phase.empty())
+            unsetenv("PW_PHASE");
+        else
+            setenv("PW_PHASE", inherited_phase.c_str(), 1);
+
         const pid_t pid = fork();
         if (pid < 0) {
             std::fprintf(stderr, "pw-sim: fork: %s\n", std::strerror(errno));
@@ -321,8 +406,13 @@ int main(int argc, char** argv) {
         }
         if (pid == 0) {
             close(pipe_fds[0]);
-            worker(spec, pipe_fds[1]);
+            if (spec.escape) setsid();
+            exec_worker(spec, pipe_fds[1]);
         }
+        if (inherited_phase.empty())
+            unsetenv("PW_PHASE");
+        else
+            setenv("PW_PHASE", inherited_phase.c_str(), 1);
         pids.push_back(pid);
     }
     close(pipe_fds[1]);
