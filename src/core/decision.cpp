@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace pw {
 namespace {
 
-constexpr double kGreenAvail = 25.0;
-constexpr double kYellowAvail = 15.0;
+// Half-open available-memory bands from the brief (section Phase 9).
+constexpr double kGreenAvail = 40.0;
+constexpr double kYellowAvail = 20.0;
 constexpr double kOrangeAvail = 10.0;
 
 double threshold_for_rank(int rank) {
@@ -86,8 +88,9 @@ GrowthStats growth_stats(const std::vector<std::pair<uint64_t, double>>& points_
 Decision decide(DecisionState& state, const DecisionInput& in, const Config& cfg) {
     Decision out;
 
-    const double total_gb = static_cast<double>(in.total) / (1024.0 * 1024.0 * 1024.0);
-    const double used_gb = static_cast<double>(in.used) / (1024.0 * 1024.0 * 1024.0);
+    const double gib = 1024.0 * 1024.0 * 1024.0;
+    const double total_gb = static_cast<double>(in.total) / gib;
+    const double used_gb = static_cast<double>(in.used) / gib;
     const double available_pct =
         total_gb > 0.0 ? std::max(0.0, 100.0 * (total_gb - used_gb) / total_gb) : 100.0;
 
@@ -103,19 +106,20 @@ Decision decide(DecisionState& state, const DecisionInput& in, const Config& cfg
         reason = "kernel pressure warning";
     }
 
-    // Swap-out rule: N samples with page-outs inside the last W samples.
+    // Swap-out rule: >= N samples with page-outs in the last W samples raises
+    // the band to at least YELLOW.
     state.swapouts.push_back(in.swapout_this_sample);
     while (static_cast<int>(state.swapouts.size()) > cfg.swapout_window)
         state.swapouts.pop_front();
     const int hits = static_cast<int>(std::count(state.swapouts.begin(), state.swapouts.end(), true));
-    if (hits >= cfg.swapout_hits && band_rank(candidate) < band_rank(Band::Orange)) {
-        candidate = Band::Orange;
+    if (hits >= cfg.swapout_hits && band_rank(candidate) < band_rank(Band::Yellow)) {
+        candidate = Band::Yellow;
         reason = "swap-outs " + std::to_string(hits) + "/" +
                  std::to_string(cfg.swapout_window);
     }
 
-    // Hysteresis: 3 worse samples to drop one band, 10 better samples (with a
-    // 5-point margin over the boundary) to recover one band.
+    // Hysteresis: 3 worse samples to drop one band; 10 better samples with a
+    // 5-point margin over the next boundary to recover one band.
     int current = band_rank(state.band);
     const int cand_rank = band_rank(candidate);
     if (cand_rank > current) {
@@ -140,14 +144,13 @@ Decision decide(DecisionState& state, const DecisionInput& in, const Config& cfg
         state.better_count = 0;
     }
 
-    // Critical pressure is immediate, not hysteretic.
     if (in.pressure_level >= 4) current = 3;
 
     state.band = band_from_rank(current);
     out.band = state.band;
     out.reason = reason;
 
-    // Per-session cooldown: the same victim is not chosen again for N samples.
+    // Per-session cooldown: a victim is not chosen again for N samples.
     for (auto it = state.cooldown.begin(); it != state.cooldown.end();) {
         if (--it->second <= 0)
             it = state.cooldown.erase(it);
@@ -155,70 +158,89 @@ Decision decide(DecisionState& state, const DecisionInput& in, const Config& cfg
             ++it;
     }
 
-    // Victim choice only when the band is Orange or Red.
-    if (band_rank(state.band) < band_rank(Band::Orange)) return out;
-
-    struct Candidate {
-        const SessionLoad* load;
-        double excess;
-        bool terminate;
-    };
-    std::vector<Candidate> candidates;
+    // Budget: min(user budget, 25% of RAM); three consecutive samples above it.
+    std::map<int32_t, bool> over_budget;
+    std::map<int32_t, double> effective_budget_gb;
     for (const auto& s : in.sessions) {
-        if (s.id == 0) continue;
-        const bool eligible = s.idle || s.growing || s.over_budget || s.ratio_high;
-        if (!eligible) continue;
-        if (state.cooldown.count(s.id) != 0) continue;
-
-        double reference = s.usual_gb;
+        double budget_gb = 0.0;
         if (s.budget_bytes > 0) {
-            const double budget_gb =
-                static_cast<double>(s.budget_bytes) / (1024.0 * 1024.0 * 1024.0);
-            reference = std::max(reference, budget_gb);
+            budget_gb = static_cast<double>(s.budget_bytes) / gib;
+            budget_gb = std::min(budget_gb, total_gb * static_cast<double>(cfg.budget_cap_percent) / 100.0);
         }
-        const double excess = s.footprint_gb - reference;
-        if (excess <= 0.0) continue;
-
-        // Idle lanes are terminated (frees memory); active/pausable sessions
-        // are paused (stops growth without losing work).
-        candidates.push_back({&s, excess, s.idle || !s.pausable});
-    }
-    if (candidates.empty()) return out;
-
-    std::sort(candidates.begin(), candidates.end(),
-              [](const Candidate& a, const Candidate& b) { return a.excess > b.excess; });
-    const Candidate& chosen = candidates.front();
-
-    Action preview;
-    preview.sess_id = chosen.load->id;
-    preview.label = chosen.load->label;
-    preview.bytes = static_cast<uint64_t>(chosen.load->footprint_gb * 1024.0 * 1024.0 * 1024.0);
-    preview.reason = out.reason + "; footprint " +
-                     std::to_string(static_cast<int>(chosen.load->footprint_gb * 10.0) / 10.0) +
-                     " GB vs usual " +
-                     std::to_string(static_cast<int>(chosen.load->usual_gb * 10.0) / 10.0) + " GB";
-
-    if (chosen.terminate) {
-        preview.kind = ActionKind::WouldTerminate;
-        out.would.push_back(preview);
-        if (in.enforce) {
-            Action a = preview;
-            a.kind = ActionKind::Terminate;
-            out.actions.push_back(a);
-        }
-    } else {
-        preview.kind = ActionKind::WouldPause;
-        out.would.push_back(preview);
-        if (in.enforce) {
-            Action a = preview;
-            a.kind = ActionKind::Pause;
-            out.actions.push_back(a);
-        }
+        effective_budget_gb[s.id] = budget_gb;
+        const bool above = budget_gb > 0.0 && s.footprint_gb > budget_gb;
+        int& streak = state.budget_streak[s.id];
+        streak = above ? streak + 1 : 0;
+        over_budget[s.id] = streak >= 3;
     }
 
-    if (in.enforce && !out.actions.empty()) {
-        state.cooldown[chosen.load->id] = cfg.victim_cooldown_samples;
+    std::set<int32_t> previewed;
+    auto add_preview = [&](ActionKind kind, const SessionLoad& s, const std::string& why) {
+        if (previewed.count(s.id) != 0) return;
+        previewed.insert(s.id);
+        Action a;
+        a.kind = kind;
+        a.sess_id = s.id;
+        a.label = s.label;
+        a.reason = why;
+        a.bytes = static_cast<uint64_t>(std::max(0.0, s.footprint_gb) * gib);
+        out.would.push_back(std::move(a));
+    };
+    auto add_action = [&](ActionKind kind, const SessionLoad& s, const std::string& why) {
+        Action a;
+        a.kind = kind;
+        a.sess_id = s.id;
+        a.label = s.label;
+        a.reason = why;
+        a.bytes = static_cast<uint64_t>(std::max(0.0, s.footprint_gb) * gib);
+        out.actions.push_back(std::move(a));
+    };
+
+    // Any band: an abandoned session is only ever suggested.
+    for (const auto& s : in.sessions) {
+        if (!s.owner_alive)
+            add_preview(ActionKind::WouldTerminate, s, "launcher is gone");
     }
+
+    const int rank = band_rank(state.band);
+    if (rank >= band_rank(Band::Orange)) {
+        // ORANGE or worse: pause pausable sessions that are still growing.
+        for (const auto& s : in.sessions) {
+            if (!s.pausable || !s.growing) continue;
+            if (state.cooldown.count(s.id) != 0) continue;
+            add_preview(ActionKind::WouldPause, s, "growing above usual");
+            if (in.enforce) {
+                add_action(ActionKind::Pause, s, "growing above usual");
+                state.cooldown[s.id] = cfg.victim_cooldown_samples + 1;
+            }
+        }
+    }
+
+    if (rank == band_rank(Band::Red) && in.pressure_level >= 2) {
+        // RED + pressure warning: terminate the largest over-budget session.
+        // No session over budget -> no automatic kill.
+        const SessionLoad* victim = nullptr;
+        double best_excess = 0.0;
+        for (const auto& s : in.sessions) {
+            if (!over_budget[s.id]) continue;
+            if (state.cooldown.count(s.id) != 0) continue;
+            const double budget = effective_budget_gb[s.id];
+            const double excess = s.footprint_gb - budget;
+            if (excess <= 0.0) continue;
+            if (victim == nullptr || excess > best_excess) {
+                victim = &s;
+                best_excess = excess;
+            }
+        }
+        if (victim != nullptr) {
+            add_preview(ActionKind::WouldTerminate, *victim, "largest overage, red band");
+            if (in.enforce) {
+                add_action(ActionKind::Terminate, *victim, "largest overage, red band");
+                state.cooldown[victim->id] = cfg.victim_cooldown_samples + 1;
+            }
+        }
+    }
+
     return out;
 }
 

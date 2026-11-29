@@ -6,8 +6,12 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <fstream>
+#include <map>
 #include <string>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "daemon.hpp"
 #include "pw/log.hpp"
@@ -18,6 +22,8 @@
 
 namespace pw {
 namespace {
+
+constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
 
 bool safe_pid(int32_t pid) {
     return pid > 1 && pid != static_cast<int32_t>(getpid()) &&
@@ -92,33 +98,54 @@ int run_shell(const std::string& command, std::string& output) {
     return WEXITSTATUS(status);
 }
 
-bool terminate_refs(DaemonState& st, const std::vector<ProcRef>& refs) {
+bool terminate_refs(DaemonState& st, const std::vector<ProcRef>& refs, bool whole_session) {
     auto snap = snapshot();
-    std::vector<int32_t> pids;
+    if (!snap.ok()) return false;
+
+    std::vector<ProcRef> live;
+    std::vector<int32_t> pgids;
     for (const auto& ref : refs) {
         if (!safe_pid(ref.pid)) continue;
-        if (ref.start_sec != 0) {
-            if (!snap.ok() ||
-                !identity_alive(snap.value(), ref.pid, ref.start_sec, ref.start_usec))
-                continue;
-        }
-        pids.push_back(ref.pid);
-        kill(ref.pid, SIGTERM);
+        // Identity = (pid, start time). Without a stored start time we cannot
+        // prove the pid is still the same process, so skip it.
+        if (ref.start_sec == 0) continue;
+        if (!identity_alive(snap.value(), ref.pid, ref.start_sec, ref.start_usec)) continue;
+
+        live.push_back(ref);
+        const ProcInfo* p = find_proc(snap.value(), ref.pid);
+        if (whole_session && p != nullptr && p->pgid > 1 &&
+            p->pgid != static_cast<int32_t>(getpgrp()))
+            pgids.push_back(p->pgid);
     }
-    if (pids.empty()) return true;
+    if (live.empty()) return true;
+
+    // Lab 5: SIGTERM, then SIGCONT so a stopped process can act on it.
+    for (int32_t pgid : pgids) kill(-pgid, SIGTERM);
+    for (const auto& ref : live) kill(ref.pid, SIGTERM);
+    for (int32_t pgid : pgids) kill(-pgid, SIGCONT);
+    for (const auto& ref : live) kill(ref.pid, SIGCONT);
 
     const uint64_t grace =
         static_cast<uint64_t>(std::max(st.cfg.grace_ms, 0)) * 1000ull;
     const uint64_t deadline = now_usec() + grace;
     while (now_usec() < deadline) {
+        auto now_snap = snapshot();
+        if (!now_snap.ok()) break;
         bool any_alive = false;
-        for (int32_t pid : pids)
-            if (kill(pid, 0) == 0) any_alive = true;
+        for (const auto& ref : live)
+            if (identity_alive(now_snap.value(), ref.pid, ref.start_sec, ref.start_usec))
+                any_alive = true;
         if (!any_alive) break;
-        sleep_ms(100);
+        sleep_ms(static_cast<int>(std::max(st.cfg.poll_ms, 50)));
     }
-    for (int32_t pid : pids)
-        if (kill(pid, 0) == 0) kill(pid, SIGKILL);
+
+    // Re-verify identity before SIGKILL: a reused pid must never be hit.
+    auto final_snap = snapshot();
+    if (!final_snap.ok()) return true;
+    for (const auto& ref : live) {
+        if (identity_alive(final_snap.value(), ref.pid, ref.start_sec, ref.start_usec))
+            kill(ref.pid, SIGKILL);
+    }
     return true;
 }
 
@@ -132,37 +159,82 @@ void set_item_status(DaemonState& st, std::size_t index, ItemStatus status) {
 
 }  // namespace
 
-std::vector<CacheInfo> measure_caches(const Config& cfg) {
+std::vector<CacheInfo> measure_caches(const Config& cfg, const std::string& project_dir) {
     (void)cfg;
     const std::string home = home_dir();
-    std::vector<CacheInfo> out;
 
     struct Candidate {
-        const char* label;
+        std::string label;
         std::string path;
-        const char* command;
+        std::string command;
     };
-    const std::vector<Candidate> candidates = {
+    std::vector<Candidate> candidates = {
         {"npm", home + "/.npm/_cacache", "npm cache clean --force"},
         {"pnpm", home + "/Library/pnpm/store", "pnpm store prune"},
         {"bun", home + "/.bun/install/cache", "bun pm cache rm"},
         {"biome", home + "/Library/Caches/com.biomejs.biome", ""},
     };
 
+    auto expand = [&](const std::string& p) {
+        if (!p.empty() && p[0] == '~') return home + p.substr(1);
+        return p;
+    };
+    auto load_rules = [&](const std::string& path) {
+        std::ifstream in(path);
+        if (!in) return;
+        try {
+            const auto j = nlohmann::json::parse(in);
+            auto it = j.find("caches");
+            if (it == j.end() || !it->is_array()) return;
+            std::vector<Candidate> parsed;
+            for (const auto& e : *it) {
+                Candidate c;
+                c.label = e.value("label", std::string());
+                c.path = expand(e.value("path", std::string()));
+                c.command = e.value("command", std::string());
+                if (!c.label.empty()) parsed.push_back(std::move(c));
+            }
+            if (!parsed.empty()) candidates = std::move(parsed);
+        } catch (const std::exception&) {
+            // A malformed rules file falls back to the built-in paths.
+        }
+    };
+    load_rules(procwarden_home() + "/cleanup-rules.json");
+    if (!project_dir.empty()) load_rules(project_dir + "/.procwarden/cleanup-rules.json");
+
+    // pnpm keeps its store wherever the user configured it.
+    for (auto& c : candidates) {
+        if (c.label != "pnpm") continue;
+        std::string out;
+        if (run_shell("pnpm store path 2>/dev/null", out) == 0) {
+            while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
+                out.pop_back();
+            if (!out.empty()) c.path = out;
+        }
+    }
+
+    std::vector<CacheInfo> result;
     for (const auto& c : candidates) {
+        if (c.path.empty()) continue;
         auto size = dir_size(c.path);
         if (!size.ok() || size.value() == 0) continue;
-        out.push_back(CacheInfo{c.label, c.path, size.value(), c.command});
+        result.push_back(CacheInfo{c.label, c.path, size.value(), c.command});
     }
-    return out;
+    return result;
 }
 
 CleanupInput build_cleanup_input(DaemonState& st, bool include_ram, bool include_disk) {
     CleanupInput in;
+    std::map<int32_t, SessionState> states;
+    std::string project_dir;
     {
         LockGuard guard(st.mu);
         in.sessions = st.sessions;
         in.include = st.cfg.cleanup_include;
+        for (const auto& s : st.sessions) {
+            states[s.id] = s.state;
+            if (project_dir.empty() && !s.project_path.empty()) project_dir = s.project_path;
+        }
     }
     in.include_ram = include_ram;
     in.include_disk = include_disk;
@@ -180,6 +252,14 @@ CleanupInput build_cleanup_input(DaemonState& st, bool include_ram, bool include
                         info.sess_id = s.id;
                         info.project = s.project;
                     }
+
+            // Never unmanaged: only registered sessions in OWNER_LOST are
+            // leftover-server candidates.
+            if (info.sess_id == 0) continue;
+            const auto state = states.find(info.sess_id);
+            if (state == states.end() || state->second != SessionState::OwnerLost) continue;
+            info.leftover = true;
+
             if (snap.ok())
                 for (const auto& proc : snap.value().procs)
                     if (proc.pid == p.pid) info.bytes = proc.footprint;
@@ -187,11 +267,12 @@ CleanupInput build_cleanup_input(DaemonState& st, bool include_ram, bool include
         }
     }
 
-    in.caches = measure_caches(st.cfg);
+    in.caches = measure_caches(st.cfg, project_dir);
     return in;
 }
 
 void run_cleanup(DaemonState& st, const CleanupPlan& plan) {
+    auto mem_before = mem_sample();
     {
         LockGuard guard(st.mu);
         status_begin_write(st.table);
@@ -200,13 +281,15 @@ void run_cleanup(DaemonState& st, const CleanupPlan& plan) {
     }
 
     bool all_ok = true;
+    bool any_ram = false;
     for (std::size_t i = 0; i < plan.items.size(); ++i) {
         const CleanupItem& item = plan.items[i];
         set_item_status(st, i, ItemStatus::Clearing);
 
         bool ok = false;
         if (item.kind == ItemKind::Ram) {
-            ok = terminate_refs(st, item.pids);
+            any_ram = true;
+            ok = terminate_refs(st, item.pids, item.whole_session);
         } else if (!item.command.empty()) {
             std::string output;
             ok = run_shell(item.command, output) == 0;
@@ -234,6 +317,20 @@ void run_cleanup(DaemonState& st, const CleanupPlan& plan) {
     }
     PW_LOG(all_ok ? LogLevel::Info : LogLevel::Warn, "cleanup", "-", "done", "%s",
            plan_summary(plan).c_str());
+
+    // Phase 10: report the footprint before termination and the measured
+    // change in used RAM five seconds later (an estimate, never faked).
+    if (any_ram && mem_before.ok()) {
+        sleep_ms(5000);
+        auto mem_after = mem_sample();
+        if (mem_after.ok()) {
+            const double before_gb = static_cast<double>(mem_before.value().used) / kGiB;
+            const double after_gb = static_cast<double>(mem_after.value().used) / kGiB;
+            PW_LOG(LogLevel::Info, "cleanup", "-", "freed",
+                   "≈ %.1f GB (estimate, used %.1f -> %.1f GB)", before_gb - after_gb,
+                   before_gb, after_gb);
+        }
+    }
 }
 
 }  // namespace pw

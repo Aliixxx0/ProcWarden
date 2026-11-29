@@ -29,7 +29,7 @@ void sleep_ms(int ms) {
 }
 
 bool find_start(int32_t pid, uint64_t& sec, uint64_t& usec) {
-    for (int attempt = 0; attempt < 40; ++attempt) {
+    for (int attempt = 0; attempt < 10; ++attempt) {
         auto snap = snapshot();
         if (snap.ok()) {
             for (const auto& p : snap.value().procs) {
@@ -39,7 +39,7 @@ bool find_start(int32_t pid, uint64_t& sec, uint64_t& usec) {
                 return true;
             }
         }
-        sleep_ms(50);
+        sleep_ms(25);
     }
     return false;
 }

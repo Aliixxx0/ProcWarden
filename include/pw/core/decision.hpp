@@ -34,10 +34,9 @@ struct SessionLoad {
     bool pausable = false;
     bool owner_alive = true;
     bool growing = false;
-    bool over_budget = false;
+    bool above_budget = false;  // raw sample; the engine needs 3 in a row
     bool ratio_high = false;
     uint64_t budget_bytes = 0;
-    double excess_gb = 0.0;  // footprint - reference (usual * ratio, or budget)
 };
 
 struct DecisionState {
@@ -45,7 +44,8 @@ struct DecisionState {
     int worse_count = 0;
     int better_count = 0;
     std::deque<bool> swapouts;
-    std::map<int32_t, int> cooldown;  // session id -> samples left
+    std::map<int32_t, int> cooldown;      // session id -> samples left
+    std::map<int32_t, int> budget_streak; // consecutive samples above budget
 };
 
 struct DecisionInput {

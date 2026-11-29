@@ -29,8 +29,11 @@ struct RegistryEntry {
     std::string tool;
     std::string project;
     std::string project_path;
+    std::string name;
     std::string state;
     std::string on_detach;
+    uint32_t phase_mask = 0;
+    bool pausable = false;
 };
 
 struct Registry {

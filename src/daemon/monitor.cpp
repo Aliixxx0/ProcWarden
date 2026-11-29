@@ -90,12 +90,21 @@ void load_history(DaemonState& st) {
     std::filesystem::create_directories(st.history_dir, ec);
     if (ec) return;
 
+    // The brief keeps 30 days of history; prune older files on startup.
+    const std::string cutoff = date_of(
+        static_cast<uint64_t>(std::time(nullptr)) * 1000000ull -
+        static_cast<uint64_t>(std::max(st.cfg.history_days, 1)) * 86400ull * 1000000ull);
+
     std::vector<std::string> files;
     for (const auto& entry : std::filesystem::directory_iterator(st.history_dir, ec)) {
         if (!entry.is_regular_file()) continue;
         const std::string name = entry.path().filename().string();
-        if (name.size() > 6 && name.compare(name.size() - 6, 6, ".jsonl") == 0)
-            files.push_back(entry.path().string());
+        if (name.size() <= 6 || name.compare(name.size() - 6, 6, ".jsonl") != 0) continue;
+        if (name < cutoff) {
+            std::filesystem::remove(entry.path(), ec);
+            continue;
+        }
+        files.push_back(entry.path().string());
     }
     std::sort(files.begin(), files.end());
     const std::size_t keep = static_cast<std::size_t>(std::max(st.cfg.baseline_days, 1));
@@ -109,18 +118,39 @@ void load_history(DaemonState& st) {
                 const auto j = nlohmann::json::parse(line);
                 const double used = j.value("used_gb", 0.0);
                 const uint64_t t = static_cast<uint64_t>(j.value("t", 0.0) * 1e6);
-                if (t > 0 && used > 0.0) st.system_history.emplace_back(t, used);
+                if (t == 0 || used <= 0.0) continue;
 
                 auto it = j.find("sessions");
+                bool active = false;
                 if (it != j.end() && it->is_array()) {
                     for (const auto& s : *it) {
-                        const double gb = s.value("gb", 0.0);
-                        if (gb <= 0.0) continue;
-                        const std::string key = s.value("tool", std::string("opencode")) + "|" +
-                                                s.value("project", std::string());
-                        st.usual_by_key[key].push_back(gb);
+                        // Older lines have no "members"; treat any listed
+                        // session as active so the data is still usable.
+                        if (s.value("members", 1) > 0) active = true;
+                        const std::string tool = s.value("tool", std::string("opencode"));
+                        auto lanes = s.find("lanes");
+                        if (lanes != s.end() && lanes->is_array()) {
+                            for (const auto& lane : *lanes) {
+                                const double gb = lane.value("gb", 0.0);
+                                const std::string phase = lane.value("phase", std::string());
+                                if (gb <= 0.0 || phase.empty()) continue;
+                                st.usual_by_key[tool + "|" + phase].push_back(gb);
+                            }
+                        } else {
+                            // Backward compatibility with the first history
+                            // format (session total, keyed by project).
+                            const double gb = s.value("gb", 0.0);
+                            if (gb <= 0.0) continue;
+                            st.usual_by_key[tool + "|" +
+                                            s.value("project", std::string())]
+                                .push_back(gb);
+                        }
                     }
                 }
+
+                // The normal range only uses moments when a watched session
+                // was active (Phase 8).
+                if (active) st.system_history.emplace_back(t, used);
             } catch (const std::exception&) {
                 // A corrupt line does not invalidate the rest of the history.
             }
@@ -149,13 +179,30 @@ void write_history_locked(DaemonState& st, const Snapshot& snap, const MemSample
     nlohmann::json sessions = nlohmann::json::array();
     for (const auto& s : st.sessions) {
         if (s.state == SessionState::Done) continue;
+
+        std::map<Phase, uint64_t> lanes;
         uint64_t fp = 0;
-        for (const auto& m : s.members) fp += m.footprint;
+        for (const auto& m : s.members) {
+            fp += m.footprint;
+            lanes[m.phase] += m.footprint;
+        }
+
         nlohmann::json o;
         o["id"] = s.id;
         o["tool"] = s.tool;
         o["project"] = s.project;
         o["gb"] = static_cast<double>(fp) / kGiB;
+        o["members"] = static_cast<int>(s.members.size());
+
+        nlohmann::json lanes_j = nlohmann::json::array();
+        for (const auto& [phase, bytes] : lanes) {
+            if (phase == Phase::None || bytes == 0) continue;
+            nlohmann::json lane;
+            lane["phase"] = phase_name(phase);
+            lane["gb"] = static_cast<double>(bytes) / kGiB;
+            lanes_j.push_back(std::move(lane));
+        }
+        o["lanes"] = std::move(lanes_j);
         sessions.push_back(std::move(o));
     }
     j["sessions"] = std::move(sessions);
@@ -189,6 +236,20 @@ void* monitor_main(void* arg) {
         MemSample mem = mem_r.value();
         mem.processes = static_cast<uint32_t>(snap.procs.size());
 
+        // libproc lookups are slow on the first sample; do them outside the
+        // state lock so the command server never stalls behind them.
+        std::unordered_map<int32_t, TagInfo> tags;
+        tags.reserve(snap.procs.size());
+        for (const auto& p : snap.procs) {
+            auto ce = cmdline_env(p.pid, p.start_sec, p.start_usec);
+            if (!ce.ok()) continue;
+            TagInfo info;
+            info.session = ce.value().get("PW_SESSION");
+            info.phase = ce.value().get("PW_PHASE");
+            info.argv_joined = ce.value().argv_joined();
+            tags.emplace(p.pid, std::move(info));
+        }
+
         LockGuard guard(st.mu);
         if (st.stop) break;
 
@@ -200,10 +261,6 @@ void* monitor_main(void* arg) {
         if (static_cast<int>(st.mem_ring.size()) > kRingPoints)
             st.mem_ring.erase(st.mem_ring.begin());
 
-        std::unordered_map<int32_t, const ProcInfo*> by_pid;
-        by_pid.reserve(snap.procs.size());
-        for (const auto& p : snap.procs) by_pid[p.pid] = &p;
-
         std::map<int32_t, double> footprint_gb;
 
         for (auto& s : st.sessions) {
@@ -213,13 +270,9 @@ void* monitor_main(void* arg) {
             if (rules.rules.empty()) rules = rules_for_project(s.project_path);
 
             auto lookup = [&](int32_t pid, TagInfo& out) {
-                auto it = by_pid.find(pid);
-                if (it == by_pid.end()) return false;
-                auto ce = cmdline_env(pid, it->second->start_sec, it->second->start_usec);
-                if (!ce.ok()) return false;
-                out.session = ce.value().get("PW_SESSION");
-                out.phase = ce.value().get("PW_PHASE");
-                out.argv_joined = ce.value().argv_joined();
+                auto it = tags.find(pid);
+                if (it == tags.end()) return false;
+                out = it->second;
                 return true;
             };
 
@@ -266,8 +319,9 @@ void* monitor_main(void* arg) {
             }
             footprint_gb[s.id] = static_cast<double>(fp) / kGiB;
 
-            // Owner (launcher) death: apply the detach policy.
-            if (s.owner_pid > 0 &&
+            // Owner (launcher) death: apply the detach policy. Before REGISTER
+            // the owner start time is unknown, so do not judge liveness yet.
+            if (s.owner_pid > 0 && s.owner_start_sec != 0 &&
                 !identity_alive(snap, s.owner_pid, s.owner_start_sec, s.owner_start_usec)) {
                 if (s.state == SessionState::Active) {
                     s.state = s.on_detach == DetachPolicy::Keep ? SessionState::Detached
@@ -296,6 +350,15 @@ void* monitor_main(void* arg) {
             }
         }
 
+        // Sessions whose owner is gone and whose processes are all gone carry
+        // no information; drop them so they do not occupy a slot forever.
+        st.sessions.erase(
+            std::remove_if(st.sessions.begin(), st.sessions.end(),
+                           [](const Session& s) {
+                               return s.state != SessionState::Active && s.members.empty();
+                           }),
+            st.sessions.end());
+
         // Growth history (1 s samples, last 120 s).
         for (auto& s : st.sessions) {
             if (s.state == SessionState::Done) continue;
@@ -309,19 +372,47 @@ void* monitor_main(void* arg) {
         if (now >= st.last_history_write + history_interval) {
             st.last_history_write = now;
 
-            st.system_history.emplace_back(now, static_cast<double>(mem.used) / kGiB);
-            while (st.system_history.size() > static_cast<std::size_t>(kHistoryCap))
-                st.system_history.pop_front();
+            // The normal range only learns from moments when a watched session
+            // was active.
+            bool any_active = false;
+            for (const auto& s : st.sessions)
+                if (!s.members.empty()) any_active = true;
+            if (any_active) {
+                st.system_history.emplace_back(now, static_cast<double>(mem.used) / kGiB);
+                while (st.system_history.size() > static_cast<std::size_t>(kHistoryCap))
+                    st.system_history.pop_front();
+            }
 
+            // Usual footprint is the median per (tool, phase), with the 90th
+            // percentile as the upper limit. A session's usual is the sum of
+            // the lanes it currently runs.
             for (auto& s : st.sessions) {
                 if (s.state == SessionState::Done) continue;
-                const std::string key = s.tool + "|" + s.project;
-                auto& values = st.usual_by_key[key];
-                values.push_back(footprint_gb[s.id]);
-                if (values.size() > static_cast<std::size_t>(kHistoryCap))
-                    values.erase(values.begin(), values.end() - kHistoryCap);
-                st.usual_gb[s.id] =
-                    values.size() >= 3 ? percentile(values, 50.0) : 0.0;
+                std::map<Phase, double> lanes;
+                for (const auto& m : s.members)
+                    lanes[m.phase] += static_cast<double>(m.footprint) / kGiB;
+                for (const auto& [phase, gb] : lanes) {
+                    if (phase == Phase::None || gb <= 0.0) continue;
+                    auto& values = st.usual_by_key[s.tool + "|" + phase_name(phase)];
+                    values.push_back(gb);
+                    if (values.size() > static_cast<std::size_t>(kHistoryCap))
+                        values.erase(values.begin(), values.end() - kHistoryCap);
+                }
+            }
+            for (auto& s : st.sessions) {
+                if (s.state == SessionState::Done) continue;
+                double sum = 0.0;
+                bool any = false;
+                std::map<Phase, uint64_t> lanes;
+                for (const auto& m : s.members) lanes[m.phase] += m.footprint;
+                for (const auto& [phase, bytes] : lanes) {
+                    if (phase == Phase::None || bytes == 0) continue;
+                    auto it = st.usual_by_key.find(s.tool + "|" + phase_name(phase));
+                    if (it == st.usual_by_key.end() || it->second.size() < 3) continue;
+                    sum += percentile(it->second, 50.0);
+                    any = true;
+                }
+                st.usual_gb[s.id] = any ? sum : 0.0;
             }
 
             write_history_locked(st, snap, mem);
@@ -379,8 +470,8 @@ void* monitor_main(void* arg) {
                 points.push_back(hist[static_cast<std::size_t>(i)]);
             load.growing = growth_stats(points, st.cfg).growing;
 
-            load.over_budget = s.budget_bytes > 0 &&
-                               static_cast<uint64_t>(load.footprint_gb * kGiB) > s.budget_bytes;
+            load.above_budget = s.budget_bytes > 0 &&
+                                static_cast<uint64_t>(load.footprint_gb * kGiB) > s.budget_bytes;
 
             const bool ratio_condition =
                 load.usual_gb > 0.0 && load.footprint_gb > load.usual_gb * st.cfg.ratio_threshold;

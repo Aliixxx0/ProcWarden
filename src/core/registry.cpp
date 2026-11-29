@@ -37,8 +37,11 @@ Result<Registry> Registry::load(const std::string& path) {
             entry.tool = e.value("tool", std::string("opencode"));
             entry.project = e.value("project", std::string());
             entry.project_path = e.value("project_path", std::string());
+            entry.name = e.value("name", std::string());
             entry.state = e.value("state", std::string("active"));
             entry.on_detach = e.value("on_detach", std::string("keep"));
+            entry.phase_mask = e.value("phase_mask", 0u);
+            entry.pausable = e.value("pausable", false);
             r.entries.push_back(std::move(entry));
         }
         return r;
@@ -66,8 +69,11 @@ std::optional<Error> Registry::save(const std::string& path) const {
         o["tool"] = e.tool;
         o["project"] = e.project;
         o["project_path"] = e.project_path;
+        o["name"] = e.name;
         o["state"] = e.state;
         o["on_detach"] = e.on_detach;
+        o["phase_mask"] = e.phase_mask;
+        o["pausable"] = e.pausable;
         arr.push_back(std::move(o));
     }
     j["sessions"] = std::move(arr);

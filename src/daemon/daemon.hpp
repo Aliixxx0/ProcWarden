@@ -36,6 +36,9 @@ struct Job {
 
 struct PendingPlan {
     CleanupPlan plan;
+    uint64_t identity_hash = 0;
+    bool include_ram = true;
+    bool include_disk = true;
     uint64_t created_usec = 0;
 };
 
@@ -103,7 +106,7 @@ void load_history(DaemonState& st);
 void write_history_locked(DaemonState& st, const Snapshot& snap, const MemSample& mem);
 
 PhaseRules rules_for_project(const std::string& project_path);
-std::vector<CacheInfo> measure_caches(const Config& cfg);
+std::vector<CacheInfo> measure_caches(const Config& cfg, const std::string& project_dir);
 CleanupInput build_cleanup_input(DaemonState& st, bool include_ram, bool include_disk);
 
 void publish_locked(DaemonState& st, const Snapshot& snap, const MemSample& mem,

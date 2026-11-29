@@ -43,55 +43,107 @@ std::string gb_string(uint64_t bytes) {
 
 CleanupPlan plan_cleanup(const CleanupInput& in) {
     CleanupPlan plan;
-    std::unordered_set<int32_t> managed_pids;
-    for (const auto& s : in.sessions)
-        for (const auto& m : s.members) managed_pids.insert(m.pid);
+    std::unordered_set<int32_t> claimed;
+
+    auto claim = [&](int32_t pid) { return claimed.insert(pid).second; };
 
     if (in.include_ram) {
-        for (const auto& s : in.sessions) {
-            if (s.state == SessionState::Done || s.state == SessionState::OwnerLost) {
+        // Leftover dev servers: registered sessions in OWNER_LOST (or detached
+        // past their policy) that still listen. Unmanaged listeners are never
+        // candidates.
+        if (enabled(in.include, "leftover_servers")) {
+            for (const auto& port : in.ports) {
+                if (!port.leftover || port.pid <= 1) continue;
+                if (!claim(port.pid)) continue;
+
+                ProcRef ref{port.pid, 0, 0};
+                uint64_t bytes = port.bytes;
+                for (const auto& s : in.sessions) {
+                    if (s.id != port.sess_id) continue;
+                    for (const auto& m : s.members) {
+                        if (m.pid != port.pid) continue;
+                        ref.start_sec = m.start_sec;
+                        ref.start_usec = m.start_usec;
+                        if (bytes == 0) bytes = m.footprint;
+                    }
+                }
+                if (ref.start_sec == 0) continue;  // no verified identity
+
                 CleanupItem item;
                 item.kind = ItemKind::Ram;
-                item.label = "session " + s.project + " (" + session_state_name(s.state) + ")";
-                item.detail = "terminate " + std::to_string(s.members.size()) + " processes";
-                item.sess_id = s.id;
-                for (const auto& m : s.members) {
-                    item.pids.push_back(ProcRef{m.pid, m.start_sec, m.start_usec});
-                    item.bytes += m.footprint;
-                }
-                if (!item.pids.empty()) plan.items.push_back(std::move(item));
-                continue;
+                item.label = "leftover server :" + std::to_string(port.port);
+                item.detail = port.project.empty() ? "listening process" : port.project;
+                item.bytes = bytes;
+                item.pids.push_back(ref);
+                plan.items.push_back(std::move(item));
             }
+        }
 
-            // Active/Detached: only idle lanes (done phase, no CPU for 30 s).
+        // App simulations: Test-phase pw-sim members whose run has finished
+        // (idle >= idle_seconds) but which are still resident.
+        {
+            CleanupItem sims;
+            sims.kind = ItemKind::Ram;
+            int count = 0;
+            for (const auto& s : in.sessions) {
+                if (s.state == SessionState::Done || s.state == SessionState::OwnerLost)
+                    continue;
+                for (const auto& m : s.members) {
+                    if (!m.is_sim || m.phase != Phase::Test || !m.idle) continue;
+                    if (!claim(m.pid)) continue;
+                    sims.pids.push_back(ProcRef{m.pid, m.start_sec, m.start_usec});
+                    sims.bytes += m.footprint;
+                    ++count;
+                }
+            }
+            if (count > 0) {
+                sims.label = std::to_string(count) +
+                             (count == 1 ? " app simulation" : " app simulations");
+                sims.detail = "finished but still resident";
+                plan.items.push_back(std::move(sims));
+            }
+        }
+
+        // Whole sessions whose launcher is gone or which already finished:
+        // everything that is not already a more specific item.
+        for (const auto& s : in.sessions) {
+            if (s.state != SessionState::Done && s.state != SessionState::OwnerLost) continue;
+            CleanupItem item;
+            item.kind = ItemKind::Ram;
+            item.label = "session " + s.project + " (" + session_state_name(s.state) + ")";
+            item.sess_id = s.id;
+            for (const auto& m : s.members) {
+                if (!claim(m.pid)) continue;
+                item.pids.push_back(ProcRef{m.pid, m.start_sec, m.start_usec});
+                item.bytes += m.footprint;
+            }
+            if (item.pids.empty()) continue;
+            item.detail = "terminate " + std::to_string(item.pids.size()) + " processes";
+            item.whole_session = true;
+            plan.items.push_back(std::move(item));
+        }
+
+        // Idle agent workers: members idle in a phase lane that is done.
+        // Active phase leaders are never included.
+        for (const auto& s : in.sessions) {
+            if (s.state == SessionState::Done || s.state == SessionState::OwnerLost) continue;
             for (Phase phase : {Phase::Plan, Phase::Build, Phase::Test, Phase::Review}) {
+                const uint32_t bit = 1u << (static_cast<uint32_t>(phase) - 1u);
+                if ((s.done_phase_mask & bit) == 0) continue;
+
                 CleanupItem item;
                 item.kind = ItemKind::Ram;
                 item.sess_id = s.id;
                 for (const auto& m : s.members) {
                     if (m.phase != phase || !m.idle) continue;
+                    if (m.leader || m.is_sim) continue;
+                    if (!claim(m.pid)) continue;
                     item.pids.push_back(ProcRef{m.pid, m.start_sec, m.start_usec});
                     item.bytes += m.footprint;
                 }
                 if (item.pids.empty()) continue;
                 item.label = "idle " + phase_label(phase) + " lane in " + s.project;
                 item.detail = "terminate " + std::to_string(item.pids.size()) + " processes";
-                plan.items.push_back(std::move(item));
-            }
-        }
-
-        // Leftover dev servers: listening ports owned by nobody we manage.
-        if (enabled(in.include, "leftover_servers")) {
-            for (const auto& port : in.ports) {
-                if (port.pid <= 1) continue;
-                if (port.sess_id != 0) continue;
-                if (managed_pids.count(port.pid) != 0) continue;
-                CleanupItem item;
-                item.kind = ItemKind::Ram;
-                item.label = "leftover server :" + std::to_string(port.port);
-                item.detail = port.project.empty() ? "listening process" : port.project;
-                item.bytes = port.bytes;
-                item.pids.push_back(ProcRef{port.pid, 0, 0});
                 plan.items.push_back(std::move(item));
             }
         }
@@ -127,7 +179,9 @@ CleanupPlan plan_cleanup(const CleanupInput& in) {
     return plan;
 }
 
-uint64_t plan_hash(const std::vector<CleanupItem>& items) {
+namespace {
+
+std::string canonical_items(const std::vector<CleanupItem>& items, bool with_bytes) {
     std::string canon;
     for (const auto& item : items) {
         canon += std::to_string(static_cast<int>(item.kind));
@@ -136,8 +190,10 @@ uint64_t plan_hash(const std::vector<CleanupItem>& items) {
         canon += '|';
         canon += item.detail;
         canon += '|';
-        canon += std::to_string(item.bytes);
-        canon += '|';
+        if (with_bytes) {
+            canon += std::to_string(item.bytes);
+            canon += '|';
+        }
         canon += std::to_string(item.sess_id);
         canon += '|';
         for (const auto& ref : item.pids) {
@@ -152,11 +208,24 @@ uint64_t plan_hash(const std::vector<CleanupItem>& items) {
         canon += item.command;
         canon += '\n';
     }
+    return canon;
+}
 
+uint64_t digest_prefix(const std::string& canon) {
     const auto digest = sha256(canon.data(), canon.size());
     uint64_t h = 0;
     for (int i = 0; i < 8; ++i) h = (h << 8) | digest[static_cast<std::size_t>(i)];
     return h;
+}
+
+}  // namespace
+
+uint64_t plan_hash(const std::vector<CleanupItem>& items) {
+    return digest_prefix(canonical_items(items, true));
+}
+
+uint64_t item_identity_hash(const std::vector<CleanupItem>& items) {
+    return digest_prefix(canonical_items(items, false));
 }
 
 std::string plan_summary(const CleanupPlan& p) {

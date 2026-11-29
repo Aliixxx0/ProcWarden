@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <regex>
@@ -149,11 +150,18 @@ MembershipResult update_membership(
         m.rss = p.rss;
         m.cpu_time_ns = p.cpu_time_ns;
         m.escaped = (s.pgid > 0 && p.pgid != s.pgid);
+        m.is_sim = std::strncmp(p.comm, "pw-sim", 6) == 0;
+        m.leader = s.root_pid != 0 && p.pid == s.root_pid;
 
         auto prev = previous.find(pid);
         if (prev != previous.end() && prev->second->start_sec == p.start_sec &&
             prev->second->start_usec == p.start_usec) {
-            if (prev->second->cpu_time_ns == p.cpu_time_ns) {
+            // A few milliseconds of scheduler noise per sample is not work;
+            // otherwise a poll loop would never look idle.
+            constexpr uint64_t kIdleCpuSlackNs = 5ull * 1000ull * 1000ull;
+            const bool unchanged =
+                p.cpu_time_ns <= prev->second->cpu_time_ns + kIdleCpuSlackNs;
+            if (unchanged) {
                 m.idle_since_usec = prev->second->idle_since_usec != 0
                                         ? prev->second->idle_since_usec
                                         : s.last_seen_usec;
