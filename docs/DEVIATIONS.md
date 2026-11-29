@@ -84,8 +84,99 @@ compressed pages), and publishes `rss` alongside it. The
 
 The brief lists npm (`~/.npm/_cacache`), pnpm (from `pnpm store path`), bun
 (`~/.bun/install/cache`) and Biome cache/log paths. On the lab Macs only some
-of these exist. The planner records the *measured* size of each path and the
-cleaner uses the tool's own command when present (`npm cache clean --force`,
+of these exist. Measured on this machine:
+
+| cache | path | size |
+|---|---|---|
+| npm | `~/.npm/_cacache` | **3.9 GB** |
+| bun | `~/.bun/install/cache` | **11 GB** |
+| pnpm | `~/Library/pnpm/store` | not present |
+| Biome | `~/Library/Caches/com.biomejs.biome` | not present |
+
+The planner records the *measured* size of each path and the cleaner uses the
+tool's own command when present (`npm cache clean --force`,
 `pnpm store prune`, `bun pm cache rm`); a missing path is reported as
-`bytes: 0` and never invented. Paths are checked with `realpath` and must stay
-inside `$HOME`.
+`bytes: 0` and never invented. `measure_caches()` additionally runs
+`pnpm store path` because the store can be relocated by the user, and reads
+`~/.procwarden/cleanup-rules.json` (then the project's
+`.procwarden/cleanup-rules.json`) for the authoritative path list. Paths are
+checked with `realpath` and must stay inside `$HOME`.
+
+---
+
+## DEV-005 — `KERN_PROCARGS2` only shows the argv/environment an `execve` copied (Phases 4/6)
+
+**Spec (Phase 6):** membership resolves a process's phase as *tag → command
+rule → parent*, where the tag is the `PW_PHASE` environment variable.
+
+**Observed:** a process that calls `setenv("PW_PHASE", …)` **after a plain
+`fork()`** is invisible to `sysctl(KERN_PROCARGS2)` — the kernel reconstructs
+argv/env from the argument area the `execve` copied, and libc puts the new
+variable into a heap-allocated `environ` array. Repro (project rules set to a
+pattern that matches nothing, so only the tag can classify):
+
+```
+procwarden run -- pw-sim agent --phase Build   # worker setenv()s after fork
+watch --json  ->  procs[0].phase == "None"      # tag not readable
+```
+
+The same worker read back correctly as soon as the launcher had exported
+`PW_PHASE` before `execvp()` (the `execve` copies it into the argument area).
+
+**Consequence:** without a fix the demo's four lanes would all fall back to the
+command rule (`pw-sim` → Test) and the panel would show a single Test lane.
+
+**Fix (smallest possible):** `pw-sim` keeps `fork()` for every worker (Lab 3)
+but the child now `execvp`s itself as `pw-sim __worker --mb … --phase …
+--report-fd …`, and the parent exports `PW_PHASE` **before** the `fork()`.
+The phase therefore reaches the daemon through both channels (tag *and* the
+`--phase` command pattern). Test: `tests/scenarios/10_evaluation.sh` and the
+demo scenario show `Plan`, `Build`, `Test`, `Review` lanes in `watch --json`.
+
+---
+
+## DEV-006 — `used` grows slower than the workload's footprint (Phases 8/9/13)
+
+**Observed:** `used = (active + wired + compressed) * page_size` (the metric
+the brief's "physical RAM" maps to) grows by *less* than the memory a workload
+really pins. While `pw-sim demo --scale 0.5` (6.5 GB of dirty pages) runs:
+
+```
+vm_stat (16 KB pages): free 80 MB, active 4.9 GB, inactive 4.9 GB, wired 2.3 GB
+pw-sim workers:         rss 3.3 GB + ~3.4 GB charged to the compressor
+used:                   9.0 GB -> 10.6 GB   (+1.6 GB)
+```
+
+The missing bytes are file cache leaving `active` (it is *not* part of `used`)
+while the workload's pages enter the compressor. `kern.memorystatus_vm_pressure_level`
+stayed at `normal (1)` the whole time, because ~5 GB of inactive file cache was
+still reclaimable.
+
+**Consequences, all reflected in `docs/EVALUATION.md`:**
+
+* `available = total − used` still matches what the kernel could hand out
+  (31–34 % ≈ free + inactive), so the **band** is right.
+* Growth/overshoot for a leak run are reported as measured, never scaled up to
+  the nominal `rate × duration`.
+* Kernel pressure and swap-outs did not fire in the recorded windows, so
+  `pw-eval` reports the ground-truth count as 0 and prints an explicit note
+  instead of a fake recall number.
+
+---
+
+## DEV-007 — session discovery is consent-only (Phase 6)
+
+**Spec:** sessions started outside `run` (for example an `opencode` that is
+already running) are *found* from `sessions.json` match rules using
+`PROC_PIDVNODEPATHINFO`'s cwd, and *registered with consent* — "never adopt
+silently".
+
+**Implemented:** consent is the only admission path: `procwarden ctl adopt
+--tool … --project … --path DIR --pgid N` sends `ADOPT`, and the daemon only
+takes over the members reachable by that pgid (or by the `PW_SESSION` tag).
+`cwd_of()` is wired for project matching, but the daemon deliberately does not
+walk the process table looking for candidate sessions — with no consent request
+there is nothing to report it to, and a background scan would be exactly the
+"silent adoption" the brief forbids. Tests: `05_pid_reuse.sh` (an unregistered
+pid is refused), `02_launcher_sigkill.sh` (adopted/detached sessions are still
+acted on only through their registration).
