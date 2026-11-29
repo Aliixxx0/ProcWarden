@@ -29,6 +29,9 @@ struct Client {
     static Result<Client> connect(bool need_shm);
     Result<PwMsg> request(PwMsg msg, int timeout_ms);
     bool refresh(StatusTable& out) const;
+    // Re-opens the queue (and the status table) by key. The daemon recreates
+    // both at startup, so a client that outlives a restart must re-attach.
+    bool reopen();
 };
 
 std::string fmt_bytes(uint64_t bytes);
@@ -47,5 +50,6 @@ int cmd_ctl(const std::vector<std::string>& args);
 int cmd_cleanup(const std::vector<std::string>& args);
 int cmd_top(const std::vector<std::string>& args);
 int cmd_install(const std::vector<std::string>& args, const std::string& self_path);
+int cmd_uninstall(const std::vector<std::string>& args, const std::string& self_path);
 
 }  // namespace pw

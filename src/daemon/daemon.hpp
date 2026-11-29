@@ -83,12 +83,15 @@ struct DaemonState {
 
     std::string registry_path;
     std::string history_dir;
+    std::string record_path;  // --record eval.csv
     uint64_t last_history_write = 0;
     uint32_t sample_no = 0;
 };
 
 Session* find_session(DaemonState& st, int32_t id);
 const Session* find_session(const DaemonState& st, int32_t id);
+// Resolves a control target: a session id, or a pid belonging to one.
+Session* resolve_session(DaemonState& st, int32_t id, int32_t pid_hint);
 std::string base_name(const std::string& path);
 DetachPolicy parse_detach(const std::string& s);
 const char* detach_name(DetachPolicy p);
@@ -108,6 +111,22 @@ void write_history_locked(DaemonState& st, const Snapshot& snap, const MemSample
 PhaseRules rules_for_project(const std::string& project_path);
 std::vector<CacheInfo> measure_caches(const Config& cfg, const std::string& project_dir);
 CleanupInput build_cleanup_input(DaemonState& st, bool include_ram, bool include_disk);
+
+// One line of `procwardend --record file.csv` (Phase 13 evaluation).
+struct RecordRow {
+    uint64_t t_usec = 0;
+    uint64_t used = 0;
+    uint64_t total = 0;
+    uint64_t swap_used = 0;
+    double normal_high_gb = 0.0;  // learned (or manual) upper range
+    int pressure = 1;
+    bool swapout = false;
+    uint8_t band = 0;
+    int actions = 0;
+    uint64_t escaped = 0;
+    uint64_t members = 0;
+};
+void record_sample(DaemonState& st, const RecordRow& row);
 
 void publish_locked(DaemonState& st, const Snapshot& snap, const MemSample& mem,
                     const Decision& decision);

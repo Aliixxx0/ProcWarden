@@ -264,7 +264,19 @@ void* monitor_main(void* arg) {
         std::map<int32_t, double> footprint_gb;
 
         for (auto& s : st.sessions) {
-            if (s.state == SessionState::Done) continue;
+            if (s.state == SessionState::Done) {
+                // Finished sessions keep their last member list only until
+                // the processes are really gone; otherwise they would never
+                // be pruned and a stale pid could still resolve to them.
+                s.members.erase(std::remove_if(s.members.begin(), s.members.end(),
+                                               [&](const Member& m) {
+                                                   return !identity_alive(
+                                                       snap, m.pid, m.start_sec, m.start_usec);
+                                               }),
+                                s.members.end());
+                s.escapees.clear();
+                continue;
+            }
 
             auto& rules = st.rules_cache[s.project_path];
             if (rules.rules.empty()) rules = rules_for_project(s.project_path);
@@ -502,9 +514,44 @@ void* monitor_main(void* arg) {
         }
         if (!decision.actions.empty()) st.job_cv.signal();
 
+        if (!st.record_path.empty()) {
+            RecordRow row;
+            row.t_usec = now;
+            row.used = mem.used;
+            row.total = mem.total;
+            row.swap_used = mem.swap_used;
+            row.pressure = mem.pressure_level;
+            row.swapout = din.swapout_this_sample;
+            row.normal_high_gb = st.normal.high_gb;
+            row.band = static_cast<uint8_t>(decision.band);
+            row.actions = static_cast<int>(decision.actions.size());
+            for (const auto& s : st.sessions) {
+                row.escaped += s.escapees.size();
+                row.members += s.members.size();
+            }
+            record_sample(st, row);
+        }
+
         publish_locked(st, snap, mem, decision);
     }
     return nullptr;
+}
+
+void record_sample(DaemonState& st, const RecordRow& row) {
+    std::ofstream out(st.record_path, std::ios::app);
+    if (!out) return;
+    char line[320];
+    std::snprintf(line, sizeof(line),
+                  "%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%s,%d,%llu,%llu\n",
+                  static_cast<double>(row.t_usec) / 1e6,
+                  static_cast<double>(row.used) / kGiB,
+                  static_cast<double>(row.total) / kGiB,
+                  static_cast<double>(row.swap_used) / kGiB, row.normal_high_gb,
+                  row.pressure, row.swapout ? 1 : 0,
+                  band_name(static_cast<Band>(row.band)), row.actions,
+                  static_cast<unsigned long long>(row.escaped),
+                  static_cast<unsigned long long>(row.members));
+    out << line;
 }
 
 }  // namespace pw

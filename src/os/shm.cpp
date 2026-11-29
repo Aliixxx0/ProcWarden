@@ -12,10 +12,11 @@ ShmSegment::~ShmSegment() {
 }
 
 ShmSegment::ShmSegment(ShmSegment&& other) noexcept
-    : id_(other.id_), addr_(other.addr_), size_(other.size_) {
+    : id_(other.id_), addr_(other.addr_), size_(other.size_), key_(other.key_) {
     other.id_ = -1;
     other.addr_ = nullptr;
     other.size_ = 0;
+    other.key_ = -1;
 }
 
 ShmSegment& ShmSegment::operator=(ShmSegment&& other) noexcept {
@@ -24,9 +25,11 @@ ShmSegment& ShmSegment::operator=(ShmSegment&& other) noexcept {
         id_ = other.id_;
         addr_ = other.addr_;
         size_ = other.size_;
+        key_ = other.key_;
         other.id_ = -1;
         other.addr_ = nullptr;
         other.size_ = 0;
+        other.key_ = -1;
     }
     return *this;
 }
@@ -38,6 +41,7 @@ Result<ShmSegment> ShmSegment::create(key_t key, std::size_t size, int perm) {
     ShmSegment s;
     s.id_ = id;
     s.size_ = size;
+    s.key_ = key;
     return s;
 }
 
@@ -47,6 +51,7 @@ Result<ShmSegment> ShmSegment::open(key_t key) {
     if (id < 0) return Result<ShmSegment>::err(errno, "shmget(open)");
     ShmSegment s;
     s.id_ = id;
+    s.key_ = key;
     struct shmid_ds ds {};
     if (shmctl(id, IPC_STAT, &ds) == 0) s.size_ = ds.shm_segsz;
     return s;

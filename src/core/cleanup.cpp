@@ -136,7 +136,10 @@ CleanupPlan plan_cleanup(const CleanupInput& in) {
                 item.sess_id = s.id;
                 for (const auto& m : s.members) {
                     if (m.phase != phase || !m.idle) continue;
-                    if (m.leader || m.is_sim) continue;
+                    // The leader of an active phase is never idle work, but a
+                    // simulation that already finished may have been claimed
+                    // by the app-simulation item above.
+                    if (m.leader) continue;
                     if (!claim(m.pid)) continue;
                     item.pids.push_back(ProcRef{m.pid, m.start_sec, m.start_usec});
                     item.bytes += m.footprint;

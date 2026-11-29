@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <new>
 #include <string>
 
@@ -43,6 +44,15 @@ Session* find_session(DaemonState& st, int32_t id) {
 const Session* find_session(const DaemonState& st, int32_t id) {
     for (const auto& s : st.sessions)
         if (s.id == id) return &s;
+    return nullptr;
+}
+
+Session* resolve_session(DaemonState& st, int32_t id, int32_t pid_hint) {
+    if (Session* s = find_session(st, id)) return s;
+    if (pid_hint <= 0) return nullptr;
+    for (auto& s : st.sessions)
+        for (const auto& m : s.members)
+            if (m.pid == pid_hint) return &s;
     return nullptr;
 }
 
@@ -139,9 +149,11 @@ int main(int argc, char** argv) {
     using namespace pw;
 
     std::string log_path = procwarden_home() + "/warden.log";
+    std::string record_path;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--log" && i + 1 < argc) log_path = argv[++i];
+        if (arg == "--record" && i + 1 < argc) record_path = argv[++i];
     }
 
     log_open(log_path);
@@ -174,6 +186,15 @@ int main(int argc, char** argv) {
     st.cfg = cfg.value();
     st.registry_path = procwarden_home() + "/registry.json";
     st.history_dir = procwarden_home() + "/history";
+    st.record_path = record_path;
+    if (!st.record_path.empty()) {
+        std::ofstream out(st.record_path, std::ios::trunc);
+        if (out)
+            out << "t,used_gb,total_gb,swap_gb,normal_high_gb,pressure,swapout,band,"
+                   "actions,escaped,members\n";
+        PW_LOG(LogLevel::Info, "daemon", "-", "-", "recording samples to %s",
+               st.record_path.c_str());
+    }
 
     auto keys = ipc_keys();
     if (!keys.ok()) {

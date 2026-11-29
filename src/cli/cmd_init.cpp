@@ -10,6 +10,7 @@
 
 #include "cli.hpp"
 #include "pw/config.hpp"
+#include "pw/core/gitignore.hpp"
 
 namespace pw {
 namespace {
@@ -22,6 +23,7 @@ bool write_file(const std::string& path, const std::string& content, bool overwr
     return out.good();
 }
 
+// Phase 7: local ignores the whole folder, shared keeps rules but not data.
 void ensure_gitignore(const std::string& project, bool shared) {
     const std::string path = project + "/.gitignore";
     std::vector<std::string> lines;
@@ -31,14 +33,12 @@ void ensure_gitignore(const std::string& project, bool shared) {
         while (std::getline(in, line)) lines.push_back(line);
     }
 
-    const std::string wanted = shared ? ".procwarden/history/" : ".procwarden/";
-    for (const auto& line : lines)
-        if (line == wanted) return;
+    const std::vector<std::string> updated = apply_gitignore(lines, shared);
+    if (updated == lines) return;
 
-    std::ofstream out(path, std::ios::app);
+    std::ofstream out(path, std::ios::trunc);
     if (!out) return;
-    if (!lines.empty() && !lines.back().empty()) out << "\n";
-    out << "# ProcWarden\n" << wanted << "\n";
+    for (const auto& line : updated) out << line << "\n";
 }
 
 nlohmann::json default_rules() {
@@ -68,12 +68,22 @@ int cmd_init(const std::vector<std::string>& args) {
     bool shared = false;
     bool force = false;
     bool no_gitignore = false;
+    bool storage_given = false;
     std::string project = fs::current_path().string();
 
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string& arg = args[i];
         if (arg == "--shared") {
             shared = true;
+            storage_given = true;
+        } else if (arg == "--storage" && i + 1 < args.size()) {
+            const std::string value = args[++i];
+            if (value != "local" && value != "shared") {
+                std::fprintf(stderr, "procwarden init: --storage must be local or shared\n");
+                return 2;
+            }
+            shared = value == "shared";
+            storage_given = true;
         } else if (arg == "--force") {
             force = true;
         } else if (arg == "--no-gitignore") {
@@ -98,7 +108,8 @@ int cmd_init(const std::vector<std::string>& args) {
     if (auto loaded = Config::load(project); loaded.ok()) cfg = loaded.value();
     cfg.storage = shared ? Storage::Shared : Storage::Local;
 
-    if (!write_file((dir / "settings.json").string(), cfg.to_json().dump(2) + "\n", force)) {
+    if (!write_file((dir / "settings.json").string(), cfg.to_json().dump(2) + "\n",
+                    force || storage_given)) {
         std::fprintf(stderr, "procwarden init: cannot write settings.json\n");
         return 1;
     }
