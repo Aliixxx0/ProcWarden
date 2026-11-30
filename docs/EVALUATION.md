@@ -81,14 +81,67 @@ combined rule: 126 samples, 0 ground-truth triggers, 0 fires, 0 false, 0 missed
    have missed it). Writing `<file>.escapes` next to a recording turns the same
    escape count into a percentage in this report.
 
-### A note on the demo scale
+### A note on demo scale
 
-`pw-sim demo --scale 1.0` reports `mb=13348` (the brief's 13.4 GB of simulated
-work) but the machine's `used` only rises by ~1.6 GB: the workload displaces
-file cache, which leaves `active` at the same time as the new anonymous pages
-enter the compressor. The band correctly stays YELLOW because the *available*
-percentage (31–34 %) matches what the kernel could still hand out. Forcing a RED
-sample therefore needs a machine with little reclaimable cache, not more leak.
+See the next section: the full-scale demo is measured, not speculated.
+
+## Full-scale demo (`tests/scenarios/fullscale_demo.sh`)
+
+The brief's numbers come from `pw-sim demo --scale 1.0`, which pins ~13.4 GB of
+dirty pages. This is the one workload on this machine that can push the kernel
+into its own stress signals, so it is an **opt-in** script (it needs the whole
+machine for about a minute and it thrashes):
+
+```sh
+bash tests/scenarios/fullscale_demo.sh                          # scale 1.0
+PW_FULLSCALE_SCALE=1.2 bash tests/scenarios/fullscale_demo.sh   # past physical RAM
+```
+
+It records every second, traces the kernel's own buckets every 5 s, then prints
+the `pw-eval` report. Measured on this 16 GB Mac, scale 1.0 held for 40 s:
+
+```
+baseline used = 11.70 GB
+  t=5  s workers=412 footprint=13.47 GB | free=0.07 active=3.55 inactive=3.53 compressor=5.97 | swap=4.33 GB
+  t=20 s workers=412 footprint=13.47 GB | free=0.08 active=3.63 inactive=3.61 compressor=5.85 | swap=4.33 GB
+  t=40 s workers=412 footprint=13.47 GB | free=0.08 active=3.60 inactive=3.58 compressor=5.87 | swap=4.33 GB
+
+samples            : 73
+used  start -> peak -> end : 11.70 -> 12.08 -> 11.57 GB
+swap peak          : 4.33 GB
+max pressure level : 1   (>=2 samples: 0)
+swap-out samples   : 0
+ORANGE/RED samples : 0   (band fires: 0)
+normal range high  : 9.00 GB   overshoot = +3.08 GB
+```
+
+**What this shows**
+
+1. **The workload really was held:** `footprint` (`ri_phys_footprint`, which
+   includes compressed pages) sits at **13.47 GB** for the whole window - the
+   brief's 13.3 GB scale-1.0 target - with all 412 workers alive. Nothing was
+   killed.
+2. **`used` only moves +0.38 GB** because it is `active + wired + compressor`:
+   this machine idles with ~5.9 GB already in the compressor (cold pages of
+   long-running apps), the demo's pages are compressed rather than becoming
+   active, and file cache leaves `active` at the same time. The buckets
+   `3.6 active + ~2.3 wired + 5.9 compressor ~ 11.8 GB` match the recorded
+   `used`.
+3. **The kernel never raised pressure, and it was right not to.** `free`
+   collapsed to **0.07 GB**, but 3.6 GB of *inactive* file cache was still
+   reclaimable and `vm.swapouts` never moved (swap stayed at 4.33 GB), so
+   `memorystatus` stayed at `normal (1)` for all 73 samples. That is the
+   ground-truth column `pw-eval` judges against.
+4. **Consequences for the rules:** with no stress samples both rules recorded
+   **0 false positives and 0 misses**, and `pw-eval` says recall is undefined
+   rather than printing a fake 100 %. The band reached **YELLOW**
+   (avail = (16 - 12.08) / 16 = 24.5 %) and no further: ORANGE needs `used` >
+   12.8 GB and RED > 14.4 GB, i.e. the workload would also have to consume the
+   inactive cache.
+5. **Reproducing the brief's RED sample** needs demand beyond physical RAM
+   (`PW_FULLSCALE_SCALE=1.2`) or a machine whose file cache is already gone
+   (`purge` needs root here: `Unable to purge disk buffers: Operation not
+   permitted`). Both knobs are in the script; neither number is faked.
 
 ## What is covered by tests instead
 
