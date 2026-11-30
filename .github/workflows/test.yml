@@ -1,0 +1,40 @@
+name: ProcWarden Full Testing
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Check environment
+        run: |
+          sw_vers
+          clang++ --version
+          cmake --version
+
+      - name: Install dependencies
+        run: brew install coreutils
+
+      - name: Configure project
+        run: cmake --preset release
+
+      - name: Build project
+        run: cmake --build --preset release
+
+      - name: Run unit tests
+        run: ./build/release/bin/pw-tests
+
+      - name: Run all 12 scenario tests
+        run: bash tests/scenarios/run_all.sh
