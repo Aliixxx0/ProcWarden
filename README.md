@@ -137,6 +137,11 @@ Full contract: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
   guard, admission queue + timeouts, observe vs. enforce, stale-hash cleanup
   rejection, launcher signals (exec failure, group stop), the scaled demo, and
   the leak-rate evaluation.
+* `tests/scenarios/fullscale_demo.sh` — **opt-in, run by hand** (it takes the
+  machine for a minute and it thrashes): the brief's `pw-sim demo --scale 1.0`,
+  13.4 GB of dirty pages held for 40 s while the kernel's free / active /
+  inactive / compressor buckets are traced. `PW_FULLSCALE_SCALE=1.2` pushes past
+  physical RAM; `docs/EVALUATION.md` has the measured numbers.
 * `procwardend --record eval.csv` + `pw-eval --rates 10,50,100` produce
   [`docs/EVALUATION.md`](docs/EVALUATION.md) — false/missed triggers of the
   percentage rule and the combined rule against kernel ground truth, plus
