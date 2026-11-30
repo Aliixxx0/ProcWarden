@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "doctest.h"
 #include "pw/config.hpp"
 #include "pw/core/registry.hpp"
