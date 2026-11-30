@@ -1,20 +1,26 @@
-#include <stdlib.h>
 #include "doctest.h"
 #include "pw/config.hpp"
 #include "pw/core/registry.hpp"
 
 #include <filesystem>
 #include <fstream>
-#include <cstdlib>
+#include <cerrno>
+#include <random>
 
 namespace {
 struct TempDir {
     std::filesystem::path path;
     TempDir() {
-        auto pattern = (std::filesystem::temp_directory_path() / "pw-extra-XXXXXX").string();
-        char* result = mkdtemp(pattern.data());
-        REQUIRE(result != nullptr);
-        path = result;
+        const auto root = std::filesystem::temp_directory_path();
+        std::random_device random;
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            const auto candidate = root / ("pw-extra-" + std::to_string(random()));
+            if (std::filesystem::create_directory(candidate)) {
+                path = candidate;
+                break;
+            }
+        }
+        REQUIRE_FALSE(path.empty());
     }
     ~TempDir() {
         std::error_code ec;
