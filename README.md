@@ -13,6 +13,12 @@ built on the mechanisms from Labs 3–6 — `fork`/`exec`/`waitpid`, pthreads,
 signals and pipes, and System V message queues and shared memory. `std::thread`,
 `std::mutex`, sockets and third-party libraries are not used in the core.
 
+> **New here — human or agent?** Start with
+> [`docs/CONTEXT.md`](docs/CONTEXT.md): phase status, the exact build/verify
+> commands, the macOS traps that already cost time, and the open work. It is
+> committed on purpose so every teammate's checkout carries the same state —
+> update it in the same commit as your change.
+
 ---
 
 ## Build
@@ -149,7 +155,9 @@ Full contract: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
 Differences between this brief and what macOS actually does are recorded in
 [`docs/DEVIATIONS.md`](docs/DEVIATIONS.md); the phase-by-phase brief is
-[`docs/PROCWARDEN_CPP_PHASES.md`](docs/PROCWARDEN_CPP_PHASES.md).
+[`docs/PROCWARDEN_CPP_PHASES.md`](docs/PROCWARDEN_CPP_PHASES.md); the machine
+contracts are [`docs/PROTOCOL.md`](docs/PROTOCOL.md); and the hand-off state
+every teammate should read first is [`docs/CONTEXT.md`](docs/CONTEXT.md).
 
 ---
 
