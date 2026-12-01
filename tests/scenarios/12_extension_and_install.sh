@@ -5,7 +5,7 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 
-start_daemon || exit 1
+start_daemon || finish 1
 
 # (a) fake extension: five lines, all valid JSON, ~500 ms apart.
 OUT="$("$BIN/procwarden" watch --json | head -5 | python3 -c '
@@ -61,5 +61,5 @@ fi
 [ -f "$HOME/.procwarden/install.json" ] && fail "install.json still present" ||
     pass "install record removed"
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

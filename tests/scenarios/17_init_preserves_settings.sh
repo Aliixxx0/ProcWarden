@@ -3,12 +3,12 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 printf 'build/\n' > "$PROJECT/.gitignore"
-"$BIN/procwarden" init --project "$PROJECT" --storage local || exit 1
+"$BIN/procwarden" init --project "$PROJECT" --storage local || finish 1
 SETTINGS="$PROJECT/.procwarden/settings.json"
-[ -f "$SETTINGS" ] || { fail "settings missing"; exit 1; }
+[ -f "$SETTINGS" ] || { fail "settings missing"; finish 1; }
 printf '{"sample_interval_ms":1500}\n' > "$SETTINGS"
 cp "$SETTINGS" "$WORK/expected.json"
-"$BIN/procwarden" init --project "$PROJECT" || exit 1
+"$BIN/procwarden" init --project "$PROJECT" || finish 1
 if cmp -s "$SETTINGS" "$WORK/expected.json"; then
     pass "reinitialization preserved custom settings"
 else
@@ -19,4 +19,5 @@ if grep -Fxq 'build/' "$PROJECT/.gitignore" && grep -Fxq '.procwarden/' "$PROJEC
 else
     fail "missing gitignore rule"
 fi
-[ -z "$FAILED" ]
+if [ -n "$FAILED" ]; then finish 1; fi
+finish 0

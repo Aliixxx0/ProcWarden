@@ -13,6 +13,10 @@ namespace pw {
 enum class Storage { Local, Shared };
 enum class NormalMode { Auto, Manual };
 enum class Alerts { Quiet, Balanced, Proactive };
+// How much ProcWarden tells you: `procwarden set errors …`.
+enum class ErrorLevel { Quiet, Normal, Verbose };
+
+const char* error_level_name(ErrorLevel e);
 
 // Every tunable lives here, with a default and a JSON key. The loader applies
 // defaults, then ~/.procwarden/config.json, then the project
@@ -30,6 +34,11 @@ struct Config {
     double low_gb = 5.0;
     double high_gb = 9.0;
     Alerts alerts = Alerts::Balanced;
+
+    // Capacity / verbosity (the `procwarden set` command writes these).
+    // 0 means "detect it from hw.memsize", which is what every Mac reports.
+    double ram_capacity_gb = 0.0;
+    ErrorLevel errors = ErrorLevel::Normal;
 
     // Cleanup permission flow. always_ask cannot be false.
     bool cleanup_always_ask = true;

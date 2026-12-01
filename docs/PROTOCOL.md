@@ -47,7 +47,7 @@ increments again to even. Readers retry while `seq` is odd or changed.
 
 ```
 header{magic,version,seq,sample_no,t_usec}
-sys{total,used,phys_free,compressed,swap_used,swap_total,pressure_level,processes,band,enforce}
+sys{total,used,phys_free,compressed,cache,swap_used,swap_total,pressure_level,processes,band,enforce,pad}
 normal{low_gb,high_gb,mode}
 sessions[64]{id,tool,project,phase_mask,state,members,footprint,rss_upper,usual_gb,ratio,owner_alive}
 agents[16]{sess_id,phase,footprint,idle_bytes,status}
@@ -59,6 +59,10 @@ cleanup{plan_hash,state,items[16]{kind,label,detail,bytes,status}}
 `sess_id == 0` in `procs[]` means *unmanaged*: listed for information, never
 acted on automatically.
 
+`sys.cache` is file cache the kernel can drop on its own (inactive + purgeable
++ speculative pages). `sys.pad` bit0 tells a reader that `total` was set by hand
+with `procwarden set ram …` instead of being auto-detected from `hw.memsize`.
+
 ## 3. JSON stream (Lab 5 pipe)
 
 `procwarden watch --json` attaches the table read-only and writes one JSON
@@ -67,8 +71,9 @@ when stdout closes (`EPIPE`).
 
 ```json
 {"t":1732712345.5,
- "ram":{"used_gb":14.2,"total_gb":16},
+ "ram":{"used_gb":14.2,"total_gb":16,"cached_gb":3.4,"free_gb":0.1},
  "swap":{"used_mb":3891},
+ "cache_gb":3.4,
  "processes":412,
  "pressure":"high",
  "band":"RED",
@@ -90,6 +95,7 @@ command; the extra keys are:
 |---|---|
 | `sample_no`, `t_usec`, `enforce` | sequence/time of the sample, and whether automatic enforcement is on |
 | `total`, `used`, `swap_used`, `swap_total`, `swap_mb` | raw byte counts behind `ram`/`swap` |
+| `cache_gb`, `ram.cached_gb`, `ram.free_gb` | file cache and free memory, in GB |
 | `normal.mode` | `auto` (learned) or `manual` |
 | `sessions[].id`, `.state`, `.members`, `.footprint`, `.owner_alive` | targets for `ctl` and for the panel |
 | `agents[].sess_id`, `.footprint`, `.idle_bytes` | lane rows |
@@ -107,6 +113,20 @@ command; the extra keys are:
 
 `storage:"local"` keeps the folder in the project `.gitignore`;
 `storage:"shared"` removes that line but keeps `.procwarden/history/` ignored.
+
+Machine-wide settings live in `~/.procwarden/config.json`. They are changed
+with `procwarden set`, which validates the value, writes the file atomically
+and sends `SETTINGS_RELOAD` so a running daemon picks it up:
+
+| Key | Command | Meaning |
+|---|---|---|
+| `ram_gb` | `set ram 8G` / `set ram auto` | capacity for percentages and bands; `0` = auto-detect `hw.memsize` |
+| `max_active_sessions` | `set agents 1..64` | how many sessions may run at once |
+| `errors` | `set errors quiet\|normal\|verbose` | how much the daemon logs (`quiet` keeps warnings+errors) |
+| `enforce` | `set policy observe\|enforce` | `observe` (default) only logs what it would do |
+
+`procwarden settings [--json]` prints all of them with a plain-language
+explanation of what each one changes.
 
 ## 5. Recording (`procwardend --record file.csv`)
 

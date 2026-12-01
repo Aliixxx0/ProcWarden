@@ -39,6 +39,7 @@ struct StatusSys {
     uint64_t used = 0;
     uint64_t phys_free = 0;
     uint64_t compressed = 0;
+    uint64_t cache = 0;  // inactive + purgeable + speculative file pages
     uint64_t swap_used = 0;
     uint64_t swap_total = 0;
     uint32_t pressure_level = 1;  // 1 normal, 2 warning, 4 critical

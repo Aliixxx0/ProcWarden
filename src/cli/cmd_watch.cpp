@@ -66,6 +66,9 @@ int cmd_watch(const std::vector<std::string>& args) {
                 break;
         } else {
             draw_dashboard(copy);
+            // `procwarden watch | head -8`: the reader is gone, so every write
+            // now fails. Leave instead of spinning on a broken pipe.
+            if (ferror(stdout)) break;
         }
         cli_sleep_ms(interval);
     }
@@ -87,7 +90,18 @@ int cmd_status(const std::vector<std::string>& args) {
     auto client = Client::connect(true);
     if (client.ok()) {
         StatusTable copy {};
+        // The daemon publishes on its first sample (~1 s). Wait for real
+        // numbers instead of printing an empty table.
+        for (int i = 0; i < 6; ++i) {
+            if (client.value().refresh(copy) && copy.sys.total > 0) break;
+            cli_sleep_ms(250);
+        }
         if (client.value().refresh(copy)) {
+            if (copy.sys.total == 0) {
+                std::fprintf(stderr,
+                             "procwarden status: the daemon has not published a sample yet\n");
+                return 1;
+            }
             if (json)
                 std::printf("%s\n", status_to_json(copy).c_str());
             else

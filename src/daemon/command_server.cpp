@@ -10,6 +10,7 @@
 #include "daemon.hpp"
 #include "pw/log.hpp"
 #include "pw/os/ports.hpp"
+#include "pw/os/proc.hpp"
 
 namespace pw {
 namespace {
@@ -351,10 +352,17 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
                 return;
             }
             {
+                log_set_level(log_level_for(reloaded.value().errors));
                 LockGuard guard(st.mu);
                 st.cfg = reloaded.value();
                 st.rules_cache.clear();
             }
+            // Phase rules and tags may have changed with the file.
+            clear_cmdline_cache();
+            PW_LOG(LogLevel::Info, "settings", "-", "-", "reloaded (%s, agents %d, %s, ram %.1f GB)",
+                   reloaded.value().enforce ? "enforce" : "observe",
+                   reloaded.value().max_active_sessions,
+                   error_level_name(reloaded.value().errors), reloaded.value().ram_capacity_gb);
             reply(st, msg, kReplyOk, "reloaded");
             return;
         }

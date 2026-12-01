@@ -35,11 +35,13 @@ start_daemon() {  # extra args are passed to procwardend
   "$BIN/procwardend" --log "$LOG" "$@" &
   DAEMON_PID=$!
   for _ in $(seq 1 60); do
-    if "$BIN/procwarden" status >/dev/null 2>&1; then
+    sleep 0.25
+    # Ready means "the status table holds real numbers", not just "the process
+    # exists": the first publish happens on the daemon's first sample.
+    if "$BIN/procwarden" status --json 2>/dev/null | grep -q '"total":[1-9]'; then
       sleep 0.3
       return 0
     fi
-    sleep 0.25
   done
   fail "daemon did not start"
   return 1
@@ -52,7 +54,7 @@ set_config() {
 }
 
 stop_daemon() {
-  [ -n "$DAEMON_PID" ] || return 0
+  [ -n "${DAEMON_PID:-}" ] || return 0
   kill -TERM "$DAEMON_PID" 2>/dev/null
   wait "$DAEMON_PID" 2>/dev/null
   DAEMON_PID=""
@@ -110,4 +112,17 @@ scenario_cleanup() {
   [ -n "$WORK" ] && rm -rf "$WORK"
 }
 
-scenario_setup() { trap scenario_cleanup EXIT INT TERM; }
+# Explicit teardown, called by every scenario and by the INT/TERM traps.
+# There is deliberately NO EXIT trap: bash fires EXIT traps inside every
+# VAR="$(…)" subshell, and bash 3.2 gives no way to recognise that context
+# (BASH_SUBSHELL reads 0 there and `jobs` is inherited) - a subshell would kill
+# the daemon and delete $WORK mid-scenario. INT and TERM are NOT inherited by
+# subshells, so they are safe; each scenario ends with `finish`.
+finish() {
+  local rc=${1:-0}
+  scenario_cleanup
+  trap - INT TERM
+  exit "$rc"
+}
+
+scenario_setup() { trap 'finish 130' INT; trap 'finish 143' TERM; }

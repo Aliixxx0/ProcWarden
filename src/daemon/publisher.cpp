@@ -28,12 +28,16 @@ void publish_locked(DaemonState& st, const Snapshot& snap, const MemSample& mem,
     t.sys.used = mem.used;
     t.sys.phys_free = mem.phys_free;
     t.sys.compressed = mem.compressed;
+    t.sys.cache = mem.cached;
     t.sys.swap_used = mem.swap_used;
     t.sys.swap_total = mem.swap_total;
     t.sys.pressure_level = mem.pressure_level;
     t.sys.processes = static_cast<uint32_t>(snap.procs.size());
     t.sys.band = static_cast<uint8_t>(decision.band);
     t.sys.enforce = st.cfg.enforce ? 1 : 0;
+    // pad bit0: the RAM capacity was set by hand (`procwarden set ram`) instead
+    // of being auto-detected from hw.memsize.
+    t.sys.pad = st.cfg.ram_capacity_gb > 0.0 ? 1 : 0;
 
     t.normal.low_gb = st.normal.low_gb;
     t.normal.high_gb = st.normal.high_gb;

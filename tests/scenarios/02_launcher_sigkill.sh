@@ -5,14 +5,14 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 
-start_daemon || exit 1
+start_daemon || finish 1
 
 # (a) on-detach stop -> OWNER_LOST
 run_in_session --on-detach stop --phase Test -- "$BIN/pw-sim" agent --phase Test --mb 80
 sleep 4
 LINE="$(watch_json)"
 SID="$(json_get "$LINE" 'max(s["id"] for s in d["sessions"])' 2>/dev/null)"
-[ -n "$SID" ] || { fail "no session"; exit 1; }
+[ -n "$SID" ] || { fail "no session"; finish 1; }
 
 kill -9 "$RUN_PID"
 RUN_PID=""
@@ -30,7 +30,7 @@ run_in_session --phase Build -- "$BIN/pw-sim" agent --phase Build --mb 60
 sleep 4
 LINE="$(watch_json)"
 SID2="$(json_get "$LINE" 'max(s["id"] for s in d["sessions"])' 2>/dev/null)"
-[ -n "$SID2" ] || { fail "second session missing"; exit 1; }
+[ -n "$SID2" ] || { fail "second session missing"; finish 1; }
 kill -9 "$RUN_PID"
 RUN_PID=""
 sleep 1.5
@@ -43,5 +43,5 @@ fi
 "$BIN/procwarden" ctl kill "$SID2" --confirm >/dev/null 2>&1
 sleep 1
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

@@ -5,7 +5,7 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 
-start_daemon || exit 1
+start_daemon || finish 1
 
 run_in_session --phase Build -- "$BIN/pw-sim" agent --phase Build --mb 60 --escape
 sleep 5
@@ -38,5 +38,5 @@ else
     fail "escaped pid not in the status table"
 fi
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

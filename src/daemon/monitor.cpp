@@ -235,6 +235,11 @@ void* monitor_main(void* arg) {
         Snapshot snap = std::move(snap_r.value());
         MemSample mem = mem_r.value();
         mem.processes = static_cast<uint32_t>(snap.procs.size());
+        // `procwarden set ram …` overrides the auto-detected capacity so the
+        // percentages and the bands are computed against what the user asked
+        // for. 0 (the default) keeps hw.memsize.
+        if (st.cfg.ram_capacity_gb > 0.0)
+            mem.total = static_cast<uint64_t>(st.cfg.ram_capacity_gb * kGiB);
 
         // libproc lookups are slow on the first sample; do them outside the
         // state lock so the command server never stalls behind them.

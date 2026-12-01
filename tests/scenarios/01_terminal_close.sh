@@ -5,14 +5,14 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 
-start_daemon || exit 1
+start_daemon || finish 1
 
 run_in_session --phase Test -- "$BIN/pw-sim" agent --phase Test --mb 80
 sleep 4
 
 LINE="$(watch_json)"
 SID="$(json_get "$LINE" 'max(s["id"] for s in d["sessions"])' 2>/dev/null)"
-[ -n "$SID" ] || { fail "no session in status table"; exit 1; }
+[ -n "$SID" ] || { fail "no session in status table"; finish 1; }
 
 kill -HUP "$RUN_PID"
 sleep 2
@@ -37,5 +37,5 @@ else
     fail "workload lost after detach"
 fi
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

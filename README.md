@@ -76,6 +76,55 @@ Useful `run` options: `--session NAME`, `--budget 2G`,
 
 ---
 
+## Settings, and the two terminal looks
+
+Everything that changes behaviour lives behind two commands with plain-language
+output:
+
+```sh
+procwarden settings            # what is configured, and what each thing does
+procwarden settings --json     # the same, machine-readable
+
+procwarden set ram 8G          # capacity used for percentages and bands
+procwarden set ram auto        # (default) read it from the machine: hw.memsize
+procwarden set agents 3        # how many sessions may run at the same time (1-64)
+procwarden set errors verbose  # quiet | normal | verbose - how much gets logged
+procwarden set policy enforce  # observe (default) = it only logs; enforce = it may act
+```
+
+`set` validates first (a bad value exits 2 with a readable message), writes
+`~/.procwarden/config.json` atomically, then reloads a running daemon. The RAM
+capacity is **auto-detected by default** and only overridden when you say so;
+the panel always shows which of the two you are on.
+
+**Two looks, deliberately different** — cool for configuration, band-coloured
+for live data:
+
+* `procwarden settings` / `set` → cyan headers, yellow values, dim notes.
+* `watch`, `status`, `top` → the band's colour (green → red), RAM shown as
+  **percent + bar + number + a 120-second chart**, with swap and cache beside it.
+* Colour follows the terminal: on for a TTY, off when piped, `NO_COLOR` in the
+  environment disables it, and `--color=always|never|auto` overrides it
+  (`--color=always` is what the IDE terminal and the tests use).
+
+`procwarden top` is the interactive view:
+
+| Key | Action |
+|---|---|
+| `↑` `↓` | select a session (it starts pre-selected) |
+| `p` / `r` | pause / resume it |
+| `x` | terminate it — asks **"Are you sure?"** first |
+| `X` | force-terminate it, no question (shortcut) |
+| `q` | quit the dashboard |
+| `Q` | force-quit, skips a pending confirmation (shortcut) |
+| `Esc` `Esc` | quit, but asks **"Are you sure?"** first |
+
+`install` refuses to run until **graphify is installed** (the panel reads
+`graphify-out/GRAPH_REPORT.md` for the project name and module count), and
+prints the two commands that fix it.
+
+---
+
 ## `.procwarden/` — local or shared
 
 ```

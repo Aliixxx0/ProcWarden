@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "cli.hpp"
+#include "theme.hpp"
 #include "pw/config.hpp"
 
 namespace pw {
@@ -74,6 +75,44 @@ std::string daemon_path(const std::string& self_path) {
     return daemon.empty() ? std::string() : daemon.string();
 }
 
+// ProcWarden's IDE panel is layered on graphify: it shows the project's graph
+// and module report next to the memory panel. The library therefore has to be
+// installed before ours, and we say so instead of installing half a system.
+struct GraphifyState {
+    bool library = false;   // the `graphify` command is on PATH
+    bool graph = false;     // this project already has graphify-out/
+    std::string path;       // graphify-out/GRAPH_REPORT.md
+};
+
+GraphifyState graphify_state() {
+    GraphifyState g;
+    g.library = !which("graphify").empty();
+    const std::filesystem::path report =
+        std::filesystem::current_path() / "graphify-out" / "GRAPH_REPORT.md";
+    g.path = report.string();
+    g.graph = std::filesystem::exists(report);
+    return g;
+}
+
+int require_graphify() {
+    const GraphifyState g = graphify_state();
+    if (g.library) return 0;
+
+    std::fprintf(stderr,
+                 "%sprocwarden install: graphify must be installed first%s\n"
+                 "  graphify library   %sNOT FOUND%s (`graphify` is not on PATH)\n"
+                 "  graphify-out/      %s\n"
+                 "\n"
+                 "ProcWarden reads graphify's report for the project name and module count\n"
+                 "and links graphify-out/ into the panel, so it will not install itself on a\n"
+                 "machine without it. Fix, then run install again:\n"
+                 "    python3 -m pip install graphify\n"
+                 "    graphify update .          # build this project's graph\n",
+                 theme::bad(), theme::reset(), theme::bad(), theme::reset(),
+                 g.graph ? g.path.c_str() : "missing (no graph for this project yet)");
+    return 1;
+}
+
 }  // namespace
 
 int cmd_install(const std::vector<std::string>& args, const std::string& self_path) {
@@ -91,6 +130,9 @@ int cmd_install(const std::vector<std::string>& args, const std::string& self_pa
             return 2;
         }
     }
+
+    // Hard prerequisite: the panel is built on graphify's report.
+    if (const int rc = require_graphify(); rc != 0) return rc;
 
     const std::string daemon = daemon_path(self_path);
     if (daemon.empty()) {
@@ -197,9 +239,12 @@ int cmd_install(const std::vector<std::string>& args, const std::string& self_pa
     }
 
     // 4. Checklist (spec Phase 12).
-    const bool graph_report =
-        fs::exists(fs::current_path() / "graphify-out" / "GRAPH_REPORT.md");
+    const GraphifyState g = graphify_state();
+    const bool graph_report = g.graph;
     std::printf("checklist:\n");
+    std::printf("  [x] graphify library: found on PATH (prerequisite)\n");
+    std::printf("  [%s] project graph: %s\n", graph_report ? "x" : " ",
+                graph_report ? g.path.c_str() : "missing - run `graphify update .`");
     std::printf("  [%s] IDEs found: %s\n", editors.empty() ? " " : "x",
                 editors.empty() ? "none (code/cursor CLI not on PATH)" : editors.dump().c_str());
     if (!have_vsix) {

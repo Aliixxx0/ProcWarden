@@ -97,3 +97,39 @@ TEST_CASE("missing config files fall back to defaults") {
     REQUIRE(r.ok());
     CHECK(r.value().sample_interval_ms == 1000);
 }
+
+TEST_CASE("`set` keys round trip: ram capacity, agents, error verbosity") {
+    // Defaults: detect the RAM, four sessions, normal verbosity.
+    const pw::Config d = pw::Config::defaults();
+    CHECK(d.ram_capacity_gb == 0.0);
+    CHECK(d.max_active_sessions == 4);
+    CHECK(d.errors == pw::ErrorLevel::Normal);
+    CHECK(std::string(pw::error_level_name(pw::ErrorLevel::Quiet)) == "quiet");
+    CHECK(std::string(pw::error_level_name(pw::ErrorLevel::Verbose)) == "verbose");
+
+    // What `procwarden set` writes is what the config reads back.
+    pw::Config c;
+    c.apply_json(nlohmann::json::parse(
+        R"({"ram_gb":8.0,"max_active_sessions":3,"errors":"verbose"})"));
+    CHECK(c.ram_capacity_gb == doctest::Approx(8.0));
+    CHECK(c.max_active_sessions == 3);
+    CHECK(c.errors == pw::ErrorLevel::Verbose);
+    CHECK_FALSE(c.validate().has_value());
+
+    // ...and survives a write/read cycle (settings --json, init --force).
+    const nlohmann::json out = c.to_json();
+    CHECK(out.value("ram_gb", 0.0) == doctest::Approx(8.0));
+    CHECK(out.value("errors", std::string()) == "verbose");
+    CHECK(out.value("max_active_sessions", 0) == 3);
+
+    // Out-of-range values are refused before they reach the file.
+    for (const char* bad : {R"({"ram_gb":0.5})", R"({"ram_gb":4096})",
+                            R"({"max_active_sessions":0})",
+                            R"({"max_active_sessions":65})"}) {
+        pw::Config wrong;
+        wrong.apply_json(nlohmann::json::parse(bad));
+        auto e = wrong.validate();
+        REQUIRE_MESSAGE(e.has_value(), bad);
+        CHECK(e->code == EINVAL);
+    }
+}

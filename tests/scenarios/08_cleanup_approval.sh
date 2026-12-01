@@ -5,14 +5,14 @@
 scenario_setup
 
 set_config '{"idle_seconds":5}'
-start_daemon || exit 1
+start_daemon || finish 1
 
 run_in_session --phase Test -- "$BIN/pw-sim" agent --phase Test --mb 150
 sleep 10
 
 LINE="$(watch_json)"
 SID="$(json_get "$LINE" 'max(s["id"] for s in d["sessions"])' 2>/dev/null)"
-[ -n "$SID" ] || { fail "no session"; exit 1; }
+[ -n "$SID" ] || { fail "no session"; finish 1; }
 MEMBERS="$(session_members "$SID")"
 
 PLAN="$("$BIN/procwarden" cleanup plan --ram-only)"
@@ -23,7 +23,7 @@ esac
 ITEMS=$(echo "$PLAN" | awk '/^plan /{print $4}' | tr -dc '0-9')
 [ "${ITEMS:-0}" -ge 1 ] 2>/dev/null && pass "plan has $ITEMS item(s)" || fail "plan has no items"
 HASH=$(echo "$PLAN" | awk '/approve with/{print $NF}')
-[ -n "$HASH" ] || { fail "no hash in plan output"; exit 1; }
+[ -n "$HASH" ] || { fail "no hash in plan output"; finish 1; }
 
 # (a) wrong hash must be refused
 OUT="$("$BIN/procwarden" cleanup apply 0123456789abcdef 2>&1)"
@@ -54,5 +54,5 @@ fi
 grep -q "freed" "$LOG" && pass "cleanup reported the freed estimate" ||
     fail "no freed estimate in the log"
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

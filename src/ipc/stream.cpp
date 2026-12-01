@@ -52,7 +52,10 @@ std::string status_to_json(const StatusTable& t) {
     json ram;
     ram["used_gb"] = static_cast<double>(t.sys.used) / kGiB;
     ram["total_gb"] = static_cast<double>(t.sys.total) / kGiB;
+    ram["cached_gb"] = static_cast<double>(t.sys.cache) / kGiB;
+    ram["free_gb"] = static_cast<double>(t.sys.phys_free) / kGiB;
     j["ram"] = std::move(ram);
+    j["cache_gb"] = static_cast<double>(t.sys.cache) / kGiB;
     json swap;
     swap["used_mb"] = static_cast<double>(t.sys.swap_used) / kMiB;
     j["swap"] = std::move(swap);

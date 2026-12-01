@@ -43,7 +43,18 @@ cleanup() {
     echo
     echo "recording kept at: $CSV"
 }
-trap cleanup EXIT INT TERM
+
+# Explicit teardown only: there is no EXIT trap, because bash fires EXIT traps
+# inside every VAR="$(…)" subshell and would tear the recording down midway.
+# INT/TERM are not inherited by subshells, so they are safe.
+finish() {
+    local rc=${1:-0}
+    cleanup
+    trap - INT TERM
+    exit "$rc"
+}
+trap 'finish 130' INT
+trap 'finish 143' TERM
 
 pass() { printf '  ok   %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1"; FAILED=1; }
@@ -55,7 +66,7 @@ for _ in $(seq 1 60); do
     "$BIN/procwarden" status >/dev/null 2>&1 && break
     sleep 0.25
 done
-"$BIN/procwarden" status >/dev/null 2>&1 || { echo "daemon did not start" >&2; exit 1; }
+"$BIN/procwarden" status >/dev/null 2>&1 || { echo "daemon did not start" >&2; finish 1; }
 sleep 1
 
 START_USED=""
@@ -167,5 +178,5 @@ EVAL_RC=$?
 echo
 [ $SUMMARY_RC -eq 0 ] && pass "recording analysed" || fail "no samples recorded"
 [ $EVAL_RC -eq 0 ] && pass "pw-eval produced a report" || fail "pw-eval failed"
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

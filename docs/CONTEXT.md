@@ -45,8 +45,8 @@ Current state of those gates (as of the last commit):
 | Gate | Result |
 |---|---|
 | presets `debug` / `ubsan` / `tsan` / `release` | all build clean with `-Wall -Wextra -Wpedantic -Werror` |
-| `pw-tests` | **68 cases / 354 assertions, all pass** (release and ubsan) |
-| `tests/scenarios/run_all.sh` | **12/12 pass** |
+| `pw-tests` | **69 cases / 374 assertions, all pass** (release and ubsan) |
+| `tests/scenarios/run_all.sh` | **18 scripts** (see §5 for how to add one) |
 | `fullscale_demo.sh` | opt-in, see §6 |
 
 The CMake globs use `CONFIGURE_DEPENDS`: adding a `.cpp` under `src/**` or a
@@ -69,11 +69,15 @@ keep it honest.
 | 5 | launcher `procwarden run` | done, scenario 11 |
 | 6 | daemon (monitor / command / enforcer threads, registry restore) | done, scenarios 02–04 |
 | 7 | `.procwarden/` + `init --storage` + history prune | done, tested |
+| 7b | `procwarden settings` + `set ram\|agents\|errors\|policy` (validates, writes, reloads the daemon) | done, scenario 18 |
 | 8 | baselines (0.5 GB rounding, active-only samples, per (tool,phase) usual) | done, tested |
 | 9 | decision engine (40/20/10 bands, hysteresis, budget, observe default) | done, tested |
 | 10 | enforcer (TERM→CONT→grace→KILL, renice, EPERM log, ≈freed estimate) | done, tested |
 | 11 | cleanup planner + approval by hash + re-plan on approve | done, scenarios 08/09 |
 | 12 | publisher, `watch --json`, `top`, `ctl`, `install`/`uninstall` | done, scenarios 07/12 |
+| 12b | two terminal looks (`src/cli/theme.hpp`): settings = cyan/yellow, live = band-coloured with RAM **percent + bar + number + 120 s chart**, swap and cache; `--color=always\|never\|auto` + `NO_COLOR` | done, scenario 18 |
+| 12c | `top` keys: arrows, `p`/`r`, `x` (asks), `X` (force), `q`/`Q`, `Esc Esc` → "Are you sure?" | done, pty-tested |
+| 12d | `install` refuses until **graphify** is installed, then reports it in the checklist | done, scenario 18 |
 | 13 | scenarios, `procwardend --record`, `pw-eval`, docs | done, this file |
 
 ---
@@ -134,7 +138,18 @@ Binaries: `procwardend`, `procwarden`, `pw-sim`, `pw-tests`, `pw-eval`
 * Every scenario exports a throw-away `$HOME`; never point one at the real
   `~/.procwarden`. `common.sh` has the helpers (`start_daemon`, `set_config`,
   `watch_json`, `json_field`, `session_members`).
-* `watch --json` **never ends** — always bound it: `timeout 3 … watch --json`.
+* **Never put cleanup on an `EXIT` trap in a scenario.** bash fires EXIT traps
+  inside every `VAR="$(…)"`, and bash 3.2 gives no way to recognise that
+  context: `BASH_SUBSHELL` reads *0* there, `jobs` is inherited, and even
+  `$(exec sh -c 'echo $PPID')` reports the top-level pid - so a mid-run
+  substitution used to kill the daemon and delete `$WORK` halfway through a
+  scenario (this cost real debugging time). Scenarios instead call
+  `finish <code>` explicitly (cleanup + exit) and trap only INT/TERM, which
+  subshells do *not* inherit. `run_all.sh` sweeps `pw-scenario*` daemons after
+  each script as a safety net. **When you add a scenario: end it with
+  `finish 0`, and use `finish 1` instead of every early `exit`.**
+* `watch --json` **never ends** - always bound it: `timeout 3 … watch --json`.
+  The dashboard (`watch` without `--json`) exits on EPIPE like the JSON stream.
 * Orphaned `pw-sim` workers survive a killed launcher; scenarios clean up in
   `trap`. Check `pgrep -fl pw-sim` before you start, and again before you leave.
 * `fullscale_demo.sh` is **not** in `run_all.sh`: it takes the machine for ~a
@@ -199,6 +214,13 @@ Nothing here is a stub in delivered code — these are decisions to revisit:
 * **`scale 1.2` full-scale run** — offered, not attempted, because past
   physical RAM the jetsam kill list could reach the agent session itself.
 * Old Word reports in `docs/` describe the C11 prototype; leave them alone.
+* **`set` covers the four keys that were asked for** (`ram`, `agents`, `errors`,
+  `policy`). `alerts`, the normal range, `idle_seconds` and the other tunables
+  are still edited by hand in `config.json` — `src/cli/cmd_settings.cpp` has the
+  validate → write → reload pattern, adding one is a small, mechanical change.
+* **`--session NAME` is stored and persisted but not displayed yet** (the panel
+  shows `project`). Showing it means a status-table field; do it together with
+  the next contract change.
 
 ---
 

@@ -14,6 +14,7 @@ namespace {
 pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 FILE* g_file = nullptr;
 bool g_console = false;
+int g_min = static_cast<int>(LogLevel::Info);
 
 const char* level_name(LogLevel l) {
     switch (l) {
@@ -45,6 +46,12 @@ void log_open(const std::string& path) {
 
 void log_set_console(bool on) { g_console = on; }
 
+void log_set_level(LogLevel min) {
+    pthread_mutex_lock(&g_mu);
+    g_min = static_cast<int>(min);
+    pthread_mutex_unlock(&g_mu);
+}
+
 void log_close() {
     pthread_mutex_lock(&g_mu);
     if (g_file != nullptr) {
@@ -56,6 +63,11 @@ void log_close() {
 
 void log_line(LogLevel level, const char* module, const char* session,
               const char* rule, const char* fmt, ...) {
+    pthread_mutex_lock(&g_mu);
+    const bool drop = static_cast<int>(level) < g_min;
+    pthread_mutex_unlock(&g_mu);
+    if (drop) return;
+
     char msg[1024];
     va_list ap;
     va_start(ap, fmt);

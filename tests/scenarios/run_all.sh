@@ -19,6 +19,10 @@ for scenario in [0-9][0-9]_*.sh; do
         echo "   FAIL"
         failed=$((failed + 1))
     fi
+    # Safety net: a scenario killed with -9 cannot run its own teardown, so
+    # sweep only the daemons it started (their log lives under pw-scenario.*).
+    pkill -f "${TMPDIR:-/tmp}/pw-scenario" 2>/dev/null
+    pkill -f "${TMPDIR:-/tmp}/pw-fullscale" 2>/dev/null
     echo
 done
 

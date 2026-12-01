@@ -8,7 +8,7 @@ RC=$?
 if [ "$RC" -eq 75 ] && [ ! -e "$WORK/started" ]; then
     pass "managed launch refused without a daemon; workload not started"
 else
-    fail "expected exit 75 and no workload (rc=$RC, $OUT)"
+    fail "expected finish 75 and no workload (rc=$RC, $OUT)"
 fi
 
 "$BIN/procwarden" run --project "$PROJECT" --no-daemon -- /usr/bin/touch "$WORK/started"
@@ -18,4 +18,5 @@ if [ "$RC" -eq 0 ] && [ -f "$WORK/started" ]; then
 else
     fail "untracked fallback failed (rc=$RC)"
 fi
-[ -z "$FAILED" ]
+if [ -n "$FAILED" ]; then finish 1; fi
+finish 0
