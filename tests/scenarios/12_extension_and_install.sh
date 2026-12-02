@@ -32,7 +32,7 @@ else
 fi
 
 # A pipe that closes early must end the watcher instead of looping on EPIPE.
-timeout 10 bash -c "'$BIN/procwarden' watch --json | head -1 >/dev/null"
+with_timeout 10 bash -c "'$BIN/procwarden' watch --json | head -1 >/dev/null"
 RC=$?
 if [ $RC -eq 0 ] || [ $RC -eq 141 ]; then
     pass "watch exits when its stdout closes"

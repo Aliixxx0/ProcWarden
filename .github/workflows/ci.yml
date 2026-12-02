@@ -35,19 +35,16 @@ jobs:
           cmake --build --preset ubsan
           ./build/ubsan/bin/pw-tests
 
-      - name: Scenario suite (throw-away $HOME, self-cleaning)
+      - name: Environment (so a failure is diagnosable from this log alone)
         run: |
-          # Scenario 18 asserts the graphify prerequisite, which needs the
-          # graphify library installed on the runner; skip only that one when
-          # it is missing.
-          if command -v graphify >/dev/null 2>&1; then
-            bash tests/scenarios/run_all.sh
-          else
-            echo "graphify not on PATH - running every scenario except 18_settings_and_look"
-            for s in tests/scenarios/[0-9][0-9]_*.sh; do
-              case "$s" in
-                *18_settings_and_look*) continue ;;
-              esac
-              bash "$s" || exit 1
-            done
-          fi
+          sw_vers
+          cmake --version | head -1
+          for c in bash timeout graphify python3; do
+            printf '%-9s %s\n' "$c" "$(command -v "$c" || echo MISSING)"
+          done
+
+      - name: Scenario suite (throw-away $HOME, self-cleaning)
+        # The suite is runner-agnostic: it skips the graphify-only assertions
+        # when the library is absent and bounds every read with a watchdog, so
+        # it needs no branch-specific logic here.
+        run: bash tests/scenarios/run_all.sh

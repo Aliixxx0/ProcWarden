@@ -23,6 +23,42 @@ FAILED=""
 
 pass() { printf '  ok   %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1"; FAILED="$1"; }
+skip() { printf '  skip %s\n' "$1"; }
+
+# graphify is a hard prerequisite of `install`, but the suite must pass on a
+# machine that does not have it (CI runners do not).
+have_graphify() { command -v graphify >/dev/null 2>&1; }
+
+# with_timeout <seconds> <command...>
+# `timeout` is not guaranteed on every macOS, so fall back to a watchdog that
+# TERMs the command and waits for it - every scenario that bounds a read or a
+# leak uses this instead of calling timeout directly.
+#
+# The fallback polls instead of spawning a watchdog process: a watchdog would
+# leave an orphaned `sleep` holding this script's stdout, and the tool that
+# runs us would then wait for EOF forever.
+with_timeout() {
+  local secs=$1
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$secs" "$@"
+    return $?
+  fi
+  "$@" &
+  local pid=$!
+  local start=$SECONDS
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ $((SECONDS - start)) -ge "$secs" ]; then
+      kill -TERM "$pid" 2>/dev/null
+      sleep 2
+      kill -KILL "$pid" 2>/dev/null
+      break
+    fi
+    sleep 0.2
+  done
+  wait "$pid"
+  return $?
+}
 
 # json_get <json> <python expression over d>
 json_get() {
@@ -62,7 +98,7 @@ stop_daemon() {
 
 # watch_json -> last JSON line of the status stream
 watch_json() {
-  timeout 3 "$BIN/procwarden" watch --json 2>/dev/null | tail -1
+  with_timeout 3 "$BIN/procwarden" watch --json 2>/dev/null | tail -1
 }
 
 # One JSON object with the sessions of the current stream.

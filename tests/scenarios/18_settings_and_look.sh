@@ -40,7 +40,7 @@ esac
 # The capacity must reach the numbers the user sees (percent of RAM). The
 # daemon publishes it on its next sample, hence the pause.
 sleep 2
-TOTAL=$(timeout 3 "$BIN/procwarden" status --json | python3 -c \
+TOTAL=$(with_timeout 3 "$BIN/procwarden" status --json | python3 -c \
     'import json,sys; print(int(json.load(sys.stdin)["total"]))')
 if [ "$TOTAL" = "$((8 * 1024 * 1024 * 1024))" ]; then
     pass "status now measures against 8 GiB"
@@ -50,14 +50,14 @@ fi
 
 "$BIN/procwarden" set policy enforce >/dev/null
 sleep 2
-ENF=$(timeout 3 "$BIN/procwarden" watch --json | tail -1 | python3 -c \
+ENF=$(with_timeout 3 "$BIN/procwarden" watch --json | tail -1 | python3 -c \
     'import json,sys; print(json.load(sys.stdin)["enforce"])')
 [ "$ENF" = "True" ] && pass "set policy enforce turned enforcement on" ||
     fail "enforce flag is $ENF"
 
 "$BIN/procwarden" set ram auto >/dev/null
 sleep 2
-TOTAL=$(timeout 3 "$BIN/procwarden" status --json | python3 -c \
+TOTAL=$(with_timeout 3 "$BIN/procwarden" status --json | python3 -c \
     'import json,sys; print(int(json.load(sys.stdin)["total"]))')
 [ "$TOTAL" -gt "$((8 * 1024 * 1024 * 1024))" ] && pass "set ram auto detects the real capacity again" ||
     fail "capacity did not come back (total=$TOTAL)"
@@ -123,11 +123,15 @@ echo "$OUT" | grep -q "pip install graphify" &&
     fail "no instructions in: $OUT"
 
 # With graphify present it gets further (we stop before touching launchd).
-OUT="$("$BIN/procwarden" install --no-start --no-init 2>&1)"
-case "$OUT" in
-    *"graphify library: found on PATH"*) pass "checklist reports graphify as found" ;;
-    *) fail "checklist without graphify line: $OUT" ;;
-esac
+if have_graphify; then
+    OUT="$("$BIN/procwarden" install --no-start --no-init 2>&1)"
+    case "$OUT" in
+        *"graphify library: found on PATH"*) pass "checklist reports graphify as found" ;;
+        *) fail "checklist without graphify line: $OUT" ;;
+    esac
+else
+    skip "checklist reports graphify (not installed on this machine)"
+fi
 
 [ -n "$FAILED" ] && finish 1
 finish 0

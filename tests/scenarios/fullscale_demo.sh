@@ -59,6 +59,33 @@ trap 'finish 143' TERM
 pass() { printf '  ok   %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1"; FAILED=1; }
 
+# `timeout` is not guaranteed on every macOS (same fallback as common.sh):
+# bound the command, TERM it if the window expires, then KILL the stragglers.
+# Polls rather than spawning a watchdog, so no orphaned `sleep` keeps this
+# script's stdout open after we are done.
+with_timeout() {
+    local secs=$1
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$secs" "$@"
+        return $?
+    fi
+    "$@" &
+    local pid=$!
+    local start=$SECONDS
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ $((SECONDS - start)) -ge "$secs" ]; then
+            kill -TERM "$pid" 2>/dev/null
+            sleep 2
+            kill -KILL "$pid" 2>/dev/null
+            break
+        fi
+        sleep 0.2
+    done
+    wait "$pid"
+    return $?
+}
+
 echo "== full-scale demo: pw-sim demo --scale $SCALE for ${SECONDS_TO_RUN}s"
 "$BIN/procwardend" --log "$LOG" --record "$CSV" &
 D=$!
@@ -83,7 +110,7 @@ except Exception:
 done
 echo "  baseline used = ${START_USED:-?} GB"
 
-timeout -s KILL "$SECONDS_TO_RUN" "$BIN/procwarden" run --project "$WORK" -- \
+with_timeout "$SECONDS_TO_RUN" "$BIN/procwarden" run --project "$WORK" -- \
     "$BIN/pw-sim" demo --scale 1.0 > "$WORK/demo.out" 2>&1 &
 LAUNCHER=$!
 sleep 3
@@ -92,7 +119,7 @@ SAMPLES=$((SECONDS_TO_RUN / 5))
 for i in $(seq 1 "$SAMPLES"); do
     sleep 5
     N=$(pgrep -f "pw-sim __worker" | wc -l | tr -d ' ')
-    FP=$(timeout 3 "$BIN/procwarden" watch --json 2>/dev/null | tail -1 | python3 -c '
+    FP=$(with_timeout 3 "$BIN/procwarden" watch --json 2>/dev/null | tail -1 | python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)

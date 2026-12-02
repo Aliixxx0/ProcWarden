@@ -23,7 +23,7 @@ for rate in $RATES; do
     DUR=30
     [ "$rate" -ge 100 ] && DUR=60
     echo "  recording ${rate} MB/s for ${DUR} s..."
-    timeout "$DUR" "$BIN/pw-sim" app --mb 60 --leak-mb "$rate" --leak-after 2 >/dev/null 2>&1
+    with_timeout "$DUR" "$BIN/pw-sim" app --mb 60 --leak-mb "$rate" --leak-after 2 >/dev/null 2>&1
     # The parent is gone; its worker may still be leaking - stop it explicitly.
     pkill -f "pw-sim __worker" 2>/dev/null
     sleep 2

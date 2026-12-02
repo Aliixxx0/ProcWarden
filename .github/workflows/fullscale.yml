@@ -29,8 +29,14 @@ jobs:
         env:
           PW_FULLSCALE_SECONDS: "30"   # 13.4 GB for 30 s, not the default 40
         # The script bounds the workload itself; this bounds everything else so
-        # a thrashing runner still reaches the evaluation step.
-        run: timeout -s KILL 300 bash tests/scenarios/fullscale_demo.sh | tee demo-report.txt
+        # a thrashing runner still reaches the evaluation step. `timeout` is
+        # not guaranteed on every macOS, hence the guard.
+        run: |
+          if command -v timeout >/dev/null 2>&1; then
+            timeout -s KILL 300 bash tests/scenarios/fullscale_demo.sh | tee demo-report.txt
+          else
+            bash tests/scenarios/fullscale_demo.sh | tee demo-report.txt
+          fi
 
       - name: Evaluate the recording
         run: |
