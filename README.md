@@ -27,7 +27,7 @@ signals and pipes, and System V message queues and shared memory. `std::thread`,
 cmake --preset release          # or: debug, ubsan, tsan
 cmake --build --preset release
 ./build/release/bin/pw-tests    # unit tests (doctest), incl. tests/unit/lab_check.cpp
-bash tests/scenarios/run_all.sh # scenario tests (12 scripts, ~9 min)
+bash tests/scenarios/run_all.sh # scenario tests (19 scripts, ~7 min)
 ```
 
 Binaries land in `build/<preset>/bin/`:

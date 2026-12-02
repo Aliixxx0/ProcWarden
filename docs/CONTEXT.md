@@ -154,7 +154,15 @@ Binaries: `procwardend`, `procwarden`, `pw-sim`, `pw-tests`, `pw-eval`
   subshells do *not* inherit. `run_all.sh` sweeps `pw-scenario*` daemons after
   each script as a safety net. **When you add a scenario: end it with
   `finish 0`, and use `finish 1` instead of every early `exit`.**
-* `watch --json` **never ends** - always bound it: `timeout 3 … watch --json`.
+* **Use `with_timeout <secs> <cmd>` from `common.sh`, never bare `timeout`** —
+  it is not guaranteed on every macOS (a CI runner did not have it, which
+  failed the suite there), and the fallback polls instead of spawning a
+  watchdog, because a watchdog's orphaned `sleep` would hold our stdout open
+  and hang whoever launched us.
+* **Guard graphify-only assertions with `have_graphify` / `skip`.** Runners do
+  not have graphify, and `install`/`doctor` correctly refuse without it - so
+  assert that they refuse, rather than that they succeed.
+* `watch --json` **never ends** — always bound it: `with_timeout 3 … watch --json`.
   The dashboard (`watch` without `--json`) exits on EPIPE like the JSON stream.
 * Orphaned `pw-sim` workers survive a killed launcher; scenarios clean up in
   `trap`. Check `pgrep -fl pw-sim` before you start, and again before you leave.
