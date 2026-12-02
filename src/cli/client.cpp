@@ -15,6 +15,8 @@
 namespace pw {
 namespace {
 
+constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+
 uint64_t now_usec() {
     struct timeval tv {};
     gettimeofday(&tv, nullptr);
@@ -157,6 +159,19 @@ std::string hash_hex(uint64_t hash) {
     return buf;
 }
 
+std::string which_command(const std::string& name) {
+    const std::string cmd = "command -v " + name + " 2>/dev/null";
+    FILE* pipe = popen(cmd.c_str(), "r");
+    if (pipe == nullptr) return std::string();
+    char buf[1024] = {};
+    std::string out;
+    if (std::fgets(buf, sizeof(buf), pipe) != nullptr) out = buf;
+    pclose(pipe);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
+        out.pop_back();
+    return out;
+}
+
 void print_status_line(const StatusTable& t) {
     const Band band = static_cast<Band>(t.sys.band);
     const double total = static_cast<double>(t.sys.total);
@@ -246,13 +261,32 @@ void draw_dashboard(const StatusTable& t) {
                           : (theme::enabled()
                                  ? std::string(theme::bad()) + "lost" + theme::reset()
                                  : std::string("lost"));
+        const std::string label =
+            s.name[0] != '\0'
+                ? std::string(s.name, strnlen(s.name, sizeof(s.name)))
+                : std::string(s.project, strnlen(s.project, sizeof(s.project)));
+        std::string budget_note;
+        if (s.budget_bytes > 0) {
+            const bool over = s.footprint > s.budget_bytes;
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "  budget %.1f GB [%s] %s",
+                          static_cast<double>(s.budget_bytes) / kGiB,
+                          theme::bar(static_cast<double>(s.footprint),
+                                     static_cast<double>(s.budget_bytes), 10,
+                                     over ? theme::bad() : theme::ok())
+                              .c_str(),
+                          theme::percent(static_cast<double>(s.footprint),
+                                         static_cast<double>(s.budget_bytes))
+                              .c_str());
+            budget_note = buf;
+        }
         std::printf(
             "  #%-2d %-9s %-14s %-9s %8s  %4.0f%% of RAM  usual %4.1f GB  %sratio %4.2f%s  "
-            "owner %s\n",
-            s.id, s.tool, s.project,
+            "owner %s%s\n",
+            s.id, s.tool, label.c_str(),
             session_state_name(static_cast<SessionState>(s.state)),
             fmt_bytes(s.footprint).c_str(), pct_of_ram, s.usual_gb, ratio_color, s.ratio,
-            theme::reset(), owner.c_str());
+            theme::reset(), owner.c_str(), budget_note.c_str());
         ++rows;
     }
     if (rows == 0)

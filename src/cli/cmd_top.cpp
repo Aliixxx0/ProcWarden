@@ -326,11 +326,24 @@ int cmd_top(const std::vector<std::string>& args) {
             if (s.id == 0) continue;
             const bool selected = s.id == sel_id;
             const double pct_of_ram = total > 0.0 ? 100.0 * s.footprint / total : 0.0;
+            const char* label = s.name[0] != '\0' ? s.name : s.project;
+            char budget[64];
+            budget[0] = '\0';
+            if (s.budget_bytes > 0) {
+                const double pct = 100.0 * static_cast<double>(s.footprint) /
+                                   static_cast<double>(s.budget_bytes);
+                std::snprintf(budget, sizeof(budget), "  budget %.1f GB [%s] %d%%",
+                              static_cast<double>(s.budget_bytes) / (1024.0 * 1024 * 1024),
+                              theme::bar(static_cast<double>(s.footprint),
+                                         static_cast<double>(s.budget_bytes), 8)
+                                  .c_str(),
+                              static_cast<int>(pct + 0.5));
+            }
             if (selected) attron(A_REVERSE);
-            mvprintw(footer++, 0, "%s#%-2d %-9s %-14s %-9s %8s  %4.0f%% of RAM  usual %4.1f GB",
-                     selected ? "> " : "  ", s.id, s.tool, s.project,
+            mvprintw(footer++, 0, "%s#%-2d %-9s %-14s %-9s %8s  %4.0f%% of RAM  usual %4.1f GB%s",
+                     selected ? "> " : "  ", s.id, s.tool, label,
                      session_state_name(static_cast<SessionState>(s.state)),
-                     fmt_bytes(s.footprint).c_str(), pct_of_ram, s.usual_gb);
+                     fmt_bytes(s.footprint).c_str(), pct_of_ram, s.usual_gb, budget);
             if (selected) attroff(A_REVERSE);
             if (++shown >= 4) break;
         }

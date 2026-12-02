@@ -63,9 +63,11 @@ void publish_locked(DaemonState& st, const Snapshot& snap, const MemSample& mem,
         row.id = s.id;
         status_set_str(row.tool, sizeof(row.tool), s.tool);
         status_set_str(row.project, sizeof(row.project), s.project);
+        status_set_str(row.name, sizeof(row.name), s.name);
         row.phase_mask = s.phase_mask;
         row.state = static_cast<uint8_t>(s.state);
         row.members = static_cast<uint32_t>(s.members.size());
+        row.budget_bytes = s.budget_bytes;
 
         uint64_t footprint = 0;
         uint64_t rss = 0;

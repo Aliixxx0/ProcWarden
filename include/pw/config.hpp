@@ -34,6 +34,8 @@ struct Config {
     double low_gb = 5.0;
     double high_gb = 9.0;
     Alerts alerts = Alerts::Balanced;
+    // macOS notification when the band gets worse or an action fires.
+    bool notify = false;
 
     // Capacity / verbosity (the `procwarden set` command writes these).
     // 0 means "detect it from hw.memsize", which is what every Mac reports.

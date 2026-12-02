@@ -135,11 +135,26 @@ void print_set_usage() {
         "  %sprocwarden set agents <1-64>%s        how many sessions run at once\n"
         "  %sprocwarden set errors <level>%s       quiet | normal | verbose\n"
         "  %sprocwarden set policy <mode>%s        observe (default, only logs) | enforce\n"
+        "  %sprocwarden set alerts <level>%s       quiet | balanced | proactive\n"
+        "  %sprocwarden set range <low>-<high>%s   normal range in GB, or auto (e.g. 5-9)\n"
+        "  %sprocwarden set idle <seconds>%s       when a quiet lane counts as idle (1-3600)\n"
+        "  %sprocwarden set cleanup always-ask%s   cleanup can never run unattended\n"
+        "  %sprocwarden set notify <on|off>%s        desktop notification when it matters\n"
         "\n"
-        "  %sprocwarden settings%s                 show everything with explanations\n",
-        theme::head(), theme::reset(), theme::value(), theme::reset(), theme::value(),
-        theme::reset(), theme::value(), theme::reset(), theme::value(), theme::reset(),
-        theme::head(), theme::reset());
+        "  %sprocwarden settings%s                 show everything with explanations\n"
+        "  %sprocwarden doctor%s                   check it all and say how to fix it\n",
+        theme::head(), theme::reset(),   // title
+        theme::value(), theme::reset(),  // ram
+        theme::value(), theme::reset(),  // agents
+        theme::value(), theme::reset(),  // errors
+        theme::value(), theme::reset(),  // policy
+        theme::value(), theme::reset(),  // alerts
+        theme::value(), theme::reset(),  // range
+        theme::value(), theme::reset(),  // idle
+        theme::value(), theme::reset(),  // cleanup
+        theme::value(), theme::reset(),  // notify
+        theme::head(), theme::reset(),   // settings
+        theme::head(), theme::reset());  // doctor
 }
 
 // "16.0 GB" - formats a plain number of gigabytes (unlike fmt_bytes, which
@@ -228,6 +243,9 @@ int cmd_settings(const std::vector<std::string>& args) {
                           : cfg.alerts == Alerts::Proactive ? "proactive"
                                                             : "balanced",
         "how chatty the reminders are");
+    row("notify", cfg.notify ? "on" : "off",
+        cfg.notify ? "macOS notification when the band worsens or an action fires"
+                   : "no desktop notifications");
     std::printf("\n");
 
     std::printf("%sPolicy%s\n", theme::head(), theme::reset());
@@ -236,6 +254,9 @@ int cmd_settings(const std::vector<std::string>& args) {
                     : "logs only - never acts by itself (default)");
     row("cleanup", cfg.cleanup_always_ask ? "always ask" : "?",
         "nothing is deleted without your approval");
+    char idle[16];
+    std::snprintf(idle, sizeof(idle), "%ds", cfg.idle_seconds);
+    row("idle", idle, "a lane counts as idle after this much quiet");
     std::printf("\n");
 
     std::printf("%sStorage%s\n", theme::head(), theme::reset());
@@ -338,6 +359,92 @@ int cmd_set(const std::vector<std::string>& args) {
         j["enforce"] = enforce;
         affects = enforce ? "automatic action still needs RED + pressure + a budget breach"
                           : "ProcWarden will only log its suggestions";
+    } else if (key == "alerts") {
+        std::string level = value;
+        for (char& c : level) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (level != "quiet" && level != "balanced" && level != "proactive") {
+            std::fprintf(stderr,
+                         "procwarden set: alerts must be quiet, balanced or proactive "
+                         "(got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["alerts"] = level;
+        affects = level == "quiet"   ? "no reminders unless something breaks"
+                  : level == "proactive" ? "speaks up as soon as a lane looks unusual"
+                                         : "reminds you when it matters";
+    } else if (key == "range") {
+        std::string v = value;
+        for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (v == "auto") {
+            nlohmann::json nr = j.contains("normal_range") && j["normal_range"].is_object()
+                                    ? j["normal_range"]
+                                    : nlohmann::json::object();
+            nr["mode"] = "auto";
+            j["normal_range"] = std::move(nr);
+            affects = "the normal range is learned from your history again";
+        } else {
+            const auto dash = v.find('-');
+            if (dash == std::string::npos || dash == 0 || dash + 1 >= v.size()) {
+                std::fprintf(stderr,
+                             "procwarden set: range must look like 5-9 (GB) or auto, "
+                             "got '%s'\n",
+                             value.c_str());
+                return 2;
+            }
+            const double low = std::strtod(v.substr(0, dash).c_str(), nullptr);
+            const double high = std::strtod(v.substr(dash + 1).c_str(), nullptr);
+            if (low <= 0.0 || high <= low) {
+                std::fprintf(stderr,
+                             "procwarden set: range needs 0 < low < high, got '%s'\n",
+                             value.c_str());
+                return 2;
+            }
+            j["normal_range"] =
+                nlohmann::json{{"mode", "manual"}, {"low_gb", low}, {"high_gb", high}};
+            affects = "the panel compares against " + gb(low) + " - " + gb(high) +
+                      " (manual)";
+        }
+    } else if (key == "idle") {
+        long seconds = 0;
+        if (!parse_int(value, seconds) || seconds < 1 || seconds > 3600) {
+            std::fprintf(stderr,
+                         "procwarden set: idle must be a number of seconds from 1 to 3600 "
+                         "(got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["idle_seconds"] = static_cast<int>(seconds);
+        affects = "a lane is idle after " + std::to_string(seconds) +
+                  (seconds == 1 ? " second" : " seconds") + " of quiet";
+    } else if (key == "cleanup") {
+        std::string v = value;
+        for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (v != "always-ask" && v != "always_ask" && v != "ask") {
+            std::fprintf(stderr,
+                         "procwarden set: cleanup can only be 'always-ask'\n"
+                         "  cleanup.always_ask cannot be turned off - nothing is ever "
+                         "stopped or deleted without your approval\n");
+            return 2;
+        }
+        // Merge, so a custom cleanup.include list survives this command.
+        nlohmann::json cleanup =
+            j.contains("cleanup") && j["cleanup"].is_object() ? j["cleanup"]
+                                                             : nlohmann::json::object();
+        cleanup["always_ask"] = true;
+        j["cleanup"] = std::move(cleanup);
+        affects = "cleanup keeps asking for approval (this cannot be disabled)";
+    } else if (key == "notify") {
+        bool on = false;
+        if (!parse_bool_word(value, "on", "off", on) &&
+            !parse_bool_word(value, "true", "false", on)) {
+            std::fprintf(stderr, "procwarden set: notify must be on or off (got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["notify"] = on;
+        affects = on ? "macOS shows a notification when the band gets worse or an action fires"
+                     : "no desktop notifications";
     } else {
         std::fprintf(stderr, "procwarden set: unknown setting '%s'\n", key.c_str());
         print_set_usage();
@@ -368,6 +475,19 @@ int cmd_set(const std::vector<std::string>& args) {
             return c.ram_capacity_gb > 0.0 ? gb(c.ram_capacity_gb) : std::string("auto");
         if (key == "agents") return std::to_string(c.max_active_sessions);
         if (key == "errors") return std::string(error_level_name(c.errors));
+        if (key == "alerts")
+            return std::string(c.alerts == Alerts::Quiet   ? "quiet"
+                               : c.alerts == Alerts::Proactive ? "proactive"
+                                                               : "balanced");
+        if (key == "range") {
+            if (c.normal_mode == NormalMode::Auto) return std::string("auto");
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%.1f-%.1f", c.low_gb, c.high_gb);
+            return std::string(buf);
+        }
+        if (key == "idle") return std::to_string(c.idle_seconds) + "s";
+        if (key == "cleanup") return std::string("always-ask");
+        if (key == "notify") return std::string(c.notify ? "on" : "off");
         return std::string(c.enforce ? "enforce" : "observe");
     };
     const std::string shown = show(after);

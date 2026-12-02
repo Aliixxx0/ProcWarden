@@ -67,6 +67,7 @@ struct DaemonState {
     std::map<int32_t, double> usual_gb;
     std::map<int32_t, uint64_t> ratio_since;
     std::map<int32_t, uint64_t> detach_deadline;
+    uint64_t last_notify_usec = 0;  // desktop notifications are throttled
     std::map<std::string, PhaseRules> rules_cache;
     NormalRange normal;
 

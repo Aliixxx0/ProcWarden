@@ -15,15 +15,21 @@ namespace pw {
 
 int cmd_watch(const std::vector<std::string>& args) {
     bool json = false;
+    bool once = false;
     int interval = 500;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "--json") {
             json = true;
+        } else if (args[i] == "--once") {
+            once = true;  // one line (or one frame) and exit - for scripts
         } else if (args[i] == "--interval" && i + 1 < args.size()) {
             interval = std::atoi(args[++i].c_str());
             if (interval < 100) interval = 100;
         } else {
-            std::fprintf(stderr, "procwarden watch: unknown option %s\n", args[i].c_str());
+            std::fprintf(stderr,
+                         "procwarden watch: unknown option %s\n"
+                         "usage: procwarden watch [--json] [--once] [--interval MS]\n",
+                         args[i].c_str());
             return 2;
         }
     }
@@ -70,6 +76,7 @@ int cmd_watch(const std::vector<std::string>& args) {
             // now fails. Leave instead of spinning on a broken pipe.
             if (ferror(stdout)) break;
         }
+        if (once) break;  // one sample is what --once promised
         cli_sleep_ms(interval);
     }
     if (!json) std::printf("\n");

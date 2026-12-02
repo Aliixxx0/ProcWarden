@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +22,27 @@ namespace {
 
 constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
 constexpr int kHistoryCap = 14 * 8640;  // 10 s samples over 14 days
+
+// AppleScript string literal: backslash and double quote are escaped. Only
+// used when `procwarden set notify on` is set.
+std::string applescript_quote(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == '\\' || c == '"') out += '\\';
+        out += c;
+    }
+    return out;
+}
+
+// A macOS notification, run in the background: the monitor must never block on
+// a user-facing helper. Any failure is silent - notifications are a nicety.
+void desktop_notify(const std::string& title, const std::string& body) {
+    const std::string cmd =
+        "osascript -e 'display notification \"" + applescript_quote(body) +
+        "\" with title \"" + applescript_quote(title) + "\"' >/dev/null 2>&1 &";
+    (void)std::system(cmd.c_str());
+}
 
 uint64_t bucket_of(uint64_t usec) {
     const time_t sec = static_cast<time_t>(usec / 1000000ull);
@@ -506,6 +528,7 @@ void* monitor_main(void* arg) {
             din.sessions.push_back(std::move(load));
         }
 
+        const Band band_before = st.decision.band;
         const Decision decision = decide(st.decision, din, st.cfg);
         for (const auto& action : decision.actions) {
             Job job;
@@ -518,6 +541,28 @@ void* monitor_main(void* arg) {
                    action.reason.c_str());
         }
         if (!decision.actions.empty()) st.job_cv.signal();
+
+        // Opt-in desktop notification (`procwarden set notify on`), throttled
+        // to one a minute: the band got worse, or the daemon actually acted.
+        if (st.cfg.notify && now >= st.last_notify_usec + 60000000ull &&
+            (band_rank(decision.band) > band_rank(band_before) ||
+             !decision.actions.empty())) {
+            st.last_notify_usec = now;
+            if (!decision.actions.empty()) {
+                const Action& a = decision.actions.front();
+                desktop_notify(
+                    "ProcWarden",
+                    std::string(a.kind == ActionKind::Terminate ? "terminated " : "paused ") +
+                        a.label + ": " + a.reason);
+            } else {
+                char body[192];
+                std::snprintf(body, sizeof(body), "%.1f/%.1f GB, band %s - %s",
+                              static_cast<double>(mem.used) / kGiB,
+                              static_cast<double>(mem.total) / kGiB,
+                              band_name(decision.band), decision.reason.c_str());
+                desktop_notify("ProcWarden", body);
+            }
+        }
 
         if (!st.record_path.empty()) {
             RecordRow row;

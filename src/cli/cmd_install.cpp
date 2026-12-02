@@ -17,19 +17,6 @@
 namespace pw {
 namespace {
 
-std::string which(const std::string& name) {
-    const std::string cmd = "command -v " + name + " 2>/dev/null";
-    FILE* pipe = popen(cmd.c_str(), "r");
-    if (pipe == nullptr) return std::string();
-    char buf[1024] = {};
-    std::string out;
-    if (std::fgets(buf, sizeof(buf), pipe) != nullptr) out = buf;
-    pclose(pipe);
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
-        out.pop_back();
-    return out;
-}
-
 std::string xml_escape(const std::string& s) {
     std::string out;
     for (char c : s) {
@@ -65,11 +52,11 @@ bool have_extension(const std::string& self_dir, std::string& vsix) {
 std::string daemon_path(const std::string& self_path) {
     namespace fs = std::filesystem;
     std::string self = self_path;
-    if (self.find('/') == std::string::npos) self = which(self_path);
+    if (self.find('/') == std::string::npos) self = which_command(self_path);
     fs::path daemon;
     if (!self.empty()) daemon = fs::path(self).parent_path() / "procwardend";
     if (daemon.empty() || !fs::exists(daemon)) {
-        const std::string found = which("procwardend");
+        const std::string found = which_command("procwardend");
         if (!found.empty()) daemon = found;
     }
     return daemon.empty() ? std::string() : daemon.string();
@@ -86,7 +73,7 @@ struct GraphifyState {
 
 GraphifyState graphify_state() {
     GraphifyState g;
-    g.library = !which("graphify").empty();
+    g.library = !which_command("graphify").empty();
     const std::filesystem::path report =
         std::filesystem::current_path() / "graphify-out" / "GRAPH_REPORT.md";
     g.path = report.string();
@@ -155,7 +142,7 @@ int cmd_install(const std::vector<std::string>& args, const std::string& self_pa
     // 1. Editors: the panel is installed first so the user can see it.
     nlohmann::json editors;
     for (const char* name : {"code", "cursor"}) {
-        const std::string found = which(name);
+        const std::string found = which_command(name);
         if (!found.empty()) editors[name] = found;
     }
     std::string vsix;
@@ -293,7 +280,7 @@ int cmd_uninstall(const std::vector<std::string>& args, const std::string& self_
     std::string vsix;
     if (have_extension(fs::path(self_path).parent_path().string(), vsix)) {
         for (const char* name : {"code", "cursor"}) {
-            if (which(name).empty()) continue;
+            if (which_command(name).empty()) continue;
             const std::string cmd = std::string(name) + " --uninstall-extension procwarden.vsix >/dev/null 2>&1";
             std::system(cmd.c_str());
         }

@@ -84,18 +84,31 @@ output:
 ```sh
 procwarden settings            # what is configured, and what each thing does
 procwarden settings --json     # the same, machine-readable
+procwarden doctor              # check everything, with the fix for each failure
+procwarden history --days 7    # what the baselines learned, with a chart
 
 procwarden set ram 8G          # capacity used for percentages and bands
 procwarden set ram auto        # (default) read it from the machine: hw.memsize
 procwarden set agents 3        # how many sessions may run at the same time (1-64)
 procwarden set errors verbose  # quiet | normal | verbose - how much gets logged
 procwarden set policy enforce  # observe (default) = it only logs; enforce = it may act
+procwarden set alerts quiet    # quiet | balanced | proactive - how chatty the reminders are
+procwarden set range 5-9       # normal range in GB (or `auto` to learn it again)
+procwarden set idle 120        # seconds of quiet before a lane counts as idle
+procwarden set notify on       # macOS notification when the band worsens or it acts
+procwarden set cleanup always-ask   # the only allowed value: cleanup always asks
 ```
 
 `set` validates first (a bad value exits 2 with a readable message), writes
 `~/.procwarden/config.json` atomically, then reloads a running daemon. The RAM
 capacity is **auto-detected by default** and only overridden when you say so;
 the panel always shows which of the two you are on.
+
+`settings`, `doctor` and `history` only read; `set` is the only writer, and it
+refuses anything it cannot validate — including `cleanup off`, which is the one
+setting that may never be turned off. For scripts there is
+`procwarden watch --json --once` (one line, then exit, with a `schema` field)
+and `procwarden cleanup plan --json`.
 
 **Two looks, deliberately different** — cool for configuration, band-coloured
 for live data:

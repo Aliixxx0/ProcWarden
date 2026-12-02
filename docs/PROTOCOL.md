@@ -49,7 +49,7 @@ increments again to even. Readers retry while `seq` is odd or changed.
 header{magic,version,seq,sample_no,t_usec}
 sys{total,used,phys_free,compressed,cache,swap_used,swap_total,pressure_level,processes,band,enforce,pad}
 normal{low_gb,high_gb,mode}
-sessions[64]{id,tool,project,phase_mask,state,members,footprint,rss_upper,usual_gb,ratio,owner_alive}
+sessions[64]{id,tool,project,name,phase_mask,state,members,footprint,rss_upper,budget_bytes,usual_gb,ratio,owner_alive}
 agents[16]{sess_id,phase,footprint,idle_bytes,status}
 procs[512]{pid,ppid,pgid,sess_id,phase,footprint,rss,state,escaped}
 ring[120]{t_usec,ram,swap}          // last 60 s at 0.5 s resolution
@@ -93,11 +93,13 @@ command; the extra keys are:
 
 | Key | Meaning |
 |---|---|
+| `schema` | contract version of this stream (currently `1`); bump only when a field an IDE reader uses goes away |
 | `sample_no`, `t_usec`, `enforce` | sequence/time of the sample, and whether automatic enforcement is on |
 | `total`, `used`, `swap_used`, `swap_total`, `swap_mb` | raw byte counts behind `ram`/`swap` |
 | `cache_gb`, `ram.cached_gb`, `ram.free_gb` | file cache and free memory, in GB |
 | `normal.mode` | `auto` (learned) or `manual` |
 | `sessions[].id`, `.state`, `.members`, `.footprint`, `.owner_alive` | targets for `ctl` and for the panel |
+| `sessions[].name`, `.budget_gb` | the `--session NAME` label and the session's soft budget (0 when unset) |
 | `agents[].sess_id`, `.footprint`, `.idle_bytes` | lane rows |
 | `procs[]`, `escaped` | the §2 process rows and how many of them left the session pgid |
 | `cleanup.hash`, `.state`, `.count` | the approval token and its state |
@@ -123,6 +125,8 @@ and sends `SETTINGS_RELOAD` so a running daemon picks it up:
 | `ram_gb` | `set ram 8G` / `set ram auto` | capacity for percentages and bands; `0` = auto-detect `hw.memsize` |
 | `max_active_sessions` | `set agents 1..64` | how many sessions may run at once |
 | `errors` | `set errors quiet\|normal\|verbose` | how much the daemon logs (`quiet` keeps warnings+errors) |
+| `notify` | `set notify on\|off` | macOS notification when the band worsens or an action fires (off by default) |
+| `alerts`, `normal_range`, `idle_seconds`, `cleanup` | `set alerts …`, `set range 5-9`, `set idle 120`, `set cleanup always-ask` | reminders, the normal range, when a lane counts as idle; `cleanup` only accepts `always-ask` |
 | `enforce` | `set policy observe\|enforce` | `observe` (default) only logs what it would do |
 
 `procwarden settings [--json]` prints all of them with a plain-language

@@ -133,3 +133,18 @@ TEST_CASE("`set` keys round trip: ram capacity, agents, error verbosity") {
         CHECK(e->code == EINVAL);
     }
 }
+
+TEST_CASE("notify is off by default, round trips, and cannot break validation") {
+    CHECK_FALSE(pw::Config::defaults().notify);
+
+    pw::Config c;
+    c.apply_json(nlohmann::json::parse(R"({"notify":true})"));
+    CHECK(c.notify);
+    CHECK(c.to_json().value("notify", false));
+    CHECK_FALSE(c.validate().has_value());  // a bool never invalidates a config
+
+    pw::Config off;
+    off.apply_json(nlohmann::json::parse(R"({"notify":false})"));
+    CHECK_FALSE(off.notify);
+    CHECK_FALSE(off.to_json().value("notify", true));
+}

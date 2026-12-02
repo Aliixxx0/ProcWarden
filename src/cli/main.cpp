@@ -69,6 +69,8 @@ void usage() {
         "  set agents <1-64>            how many sessions run at the same time\n"
         "  set errors <quiet|normal|verbose>   how much gets logged\n"
         "  set policy <observe|enforce> observe = it only logs what it would do (default)\n"
+        "  doctor [--json]            check graphify, daemon, config, history, disk\n"
+        "  history [--days N] [--json] what the baselines learned, with a chart\n"
         "\n"
         "  colours: --color=always|never|auto  (or set NO_COLOR in the environment)\n"
         "\n"
@@ -105,6 +107,8 @@ int main(int argc, char** argv) {
     if (command == "init") return pw::cmd_init(rest);
     if (command == "settings" || command == "config") return pw::cmd_settings(rest);
     if (command == "set") return pw::cmd_set(rest);
+    if (command == "doctor") return pw::cmd_doctor(rest);
+    if (command == "history") return pw::cmd_history(rest);
     if (command == "watch") return pw::cmd_watch(rest);
     if (command == "status") return pw::cmd_status(rest);
     if (command == "ctl") return pw::cmd_ctl(rest);

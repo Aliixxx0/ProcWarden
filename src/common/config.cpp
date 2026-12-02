@@ -154,6 +154,7 @@ void Config::apply_json(const nlohmann::json& j) {
     }
 
     set_bool(j, "enforce", enforce);
+    set_bool(j, "notify", notify);
     set_double(j, "ram_gb", ram_capacity_gb);
     s.clear();
     set_string(j, "errors", s);
@@ -238,6 +239,7 @@ nlohmann::json Config::to_json() const {
     j["cleanup"] = std::move(c);
 
     j["enforce"] = enforce;
+    j["notify"] = notify;
     j["ram_gb"] = ram_capacity_gb;
     j["errors"] = error_level_name(errors);
     j["sample_interval_ms"] = sample_interval_ms;
