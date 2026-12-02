@@ -180,3 +180,46 @@ there is nothing to report it to, and a background scan would be exactly the
 "silent adoption" the brief forbids. Tests: `05_pid_reuse.sh` (an unregistered
 pid is refused), `02_launcher_sigkill.sh` (adopted/detached sessions are still
 acted on only through their registration).
+
+---
+
+## DEV-008 — `timeout` is not guaranteed on macOS, and runners have no graphify (Phase 13)
+
+**Spec (Phase 13):** `tests/scenarios/*.sh` must run the end-to-end checks.
+That assumes a normal POSIX userland: a `timeout` command, and the tools the
+product integrates with.
+
+**Observed:**
+
+1. The first two CI runs of `.github/workflows/ci.yml` failed in the scenario
+   step (configure, build, unit tests and ubsan were green). The scenario
+   suite's own helper called `timeout 3 …` in `common.sh::watch_json`, and
+   scenarios 10, 12, 18 and `fullscale_demo.sh` called it directly. `timeout`
+   exists on this Mac (`/usr/bin/timeout`) but is not something macOS
+   promises; when it is missing every scenario that reads the status stream
+   fails immediately with `timeout: command not found`.
+2. GitHub's macOS runners do not have **graphify** installed. `procwarden
+   install` and `procwarden doctor` refuse without it by design (README,
+   install gate), so any assertion that they *succeed* fails there - even
+   though the refusal is the correct behaviour.
+
+**Fix (smallest that works everywhere):**
+
+* `common.sh` grew `with_timeout <secs> <cmd…>`: it uses `timeout` when the
+  command exists, otherwise it runs the command in the background and polls.
+  The fallback deliberately does **not** spawn a watchdog process: a watchdog's
+  orphaned `sleep` inherits this script's stdout, and whoever launched us then
+  waits for EOF forever - the same hang class as the `EXIT`-trap bug above.
+  It TERMs at the deadline and KILLs 2 s later.
+* Scenarios 10, 12, 18 and `fullscale_demo.sh` call `with_timeout` instead of
+  `timeout`.
+* `have_graphify()` / `skip()` guard the graphify-only assertions: 18 skips one
+  line, and 19 asserts that `doctor` **fails and blames graphify** rather than
+  asserting it passes. `ci.yml` lost its graphify special-case entirely, so the
+  suite is identical on a laptop and on a runner.
+
+**Tests:** the fallback was checked directly (fast command keeps its exit
+status: 7; a 1 s window TERMs a 30 s command after 3 s with status 143; no
+stray processes left); scenarios 18 and 19 were re-run with `PATH` stripped of
+graphify (18: 27 ok + 1 skip, 19: all ok with `doctor fails and blames
+graphify`); the full suite with graphify present: 19/19 in 429 s.
