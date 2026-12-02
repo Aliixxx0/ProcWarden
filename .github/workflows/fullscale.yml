@@ -1,0 +1,55 @@
+# The full-scale demo the brief's target numbers come from: `pw-sim demo
+# --scale 1.0` holds ~13.4 GB of dirty pages while a daemon records every
+# second, then `pw-eval` reports overshoot and any kernel ground truth.
+#
+# It is a separate workflow on purpose: it needs the whole runner for a couple
+# of minutes and it thrashes (docs/EVALUATION.md has the measured trace). Run
+# it from the Actions tab (`workflow_dispatch`) or let the weekly schedule do it.
+
+name: fullscale-demo
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"  # Mondays 03:00 UTC
+
+jobs:
+  demo:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          cmake --preset release
+          cmake --build --preset release
+
+      - name: Full-scale demo (bounded and self-cleaning)
+        env:
+          PW_FULLSCALE_SECONDS: "30"   # 13.4 GB for 30 s, not the default 40
+        # The script bounds the workload itself; this bounds everything else so
+        # a thrashing runner still reaches the evaluation step.
+        run: timeout -s KILL 300 bash tests/scenarios/fullscale_demo.sh | tee demo-report.txt
+
+      - name: Evaluate the recording
+        run: |
+          DIR=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'pw-fullscale.*' 2>/dev/null | head -1)
+          CSV="$DIR/eval-fullscale.csv"
+          if [ -f "$CSV" ]; then
+            cp "$CSV" eval-fullscale.csv
+            ./build/release/bin/pw-eval eval-fullscale.csv | tee -a demo-report.txt
+          else
+            echo "no recording found under $DIR" | tee -a demo-report.txt
+            exit 1
+          fi
+
+      - name: Upload recording and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fullscale-recording
+          path: |
+            demo-report.txt
+            eval-fullscale.csv
+          if-no-files-found: warn

@@ -35,12 +35,50 @@ std::string applescript_quote(const std::string& s) {
     return out;
 }
 
-// A macOS notification, run in the background: the monitor must never block on
-// a user-facing helper. Any failure is silent - notifications are a nicety.
+// Single-quote for /bin/sh, so a project name with $, ` or ' cannot be
+// executed by the shell that carries the notification.
+std::string shell_quote(const std::string& s) {
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'')
+            out += "'\\''";
+        else
+            out += c;
+    }
+    out += '\'';
+    return out;
+}
+
+// Which notifier exists here? Checked once: osascript (macOS), then
+// terminal-notifier, then none - and we say so in the log instead of
+// pretending the notification went out.
+int notifier_kind() {
+    static const int kind = [] {
+        if (std::system("command -v osascript >/dev/null 2>&1") == 0) return 1;
+        if (std::system("command -v terminal-notifier >/dev/null 2>&1") == 0) return 2;
+        return 0;
+    }();
+    return kind;
+}
+
+// A desktop notification, run in the background: the monitor must never block
+// on a user-facing helper. With no notifier installed the message is logged
+// instead of dropped silently.
 void desktop_notify(const std::string& title, const std::string& body) {
+    const int kind = notifier_kind();
+    if (kind == 0) {
+        PW_LOG(LogLevel::Warn, "notify", "-", "-", "no notifier installed: %s - %s",
+               title.c_str(), body.c_str());
+        return;
+    }
     const std::string cmd =
-        "osascript -e 'display notification \"" + applescript_quote(body) +
-        "\" with title \"" + applescript_quote(title) + "\"' >/dev/null 2>&1 &";
+        kind == 1
+            ? "osascript -e " +
+                  shell_quote("display notification \"" + applescript_quote(body) +
+                              "\" with title \"" + applescript_quote(title) + "\"") +
+                  " >/dev/null 2>&1 &"
+            : "terminal-notifier -title " + shell_quote(title) + " -message " +
+                  shell_quote(body) + " >/dev/null 2>&1 &";
     (void)std::system(cmd.c_str());
 }
 

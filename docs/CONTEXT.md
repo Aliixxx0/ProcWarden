@@ -49,6 +49,11 @@ Current state of those gates (as of the last commit):
 | `tests/scenarios/run_all.sh` | **19 scripts** (see §5 for how to add one) |
 | `fullscale_demo.sh` | opt-in, see §6 |
 
+CI (`.github/workflows/`): `ci.yml` builds both presets and runs unit tests +
+the scenario suite on every push (skipping only scenario 18 when the graphify
+library is absent from the runner); `fullscale.yml` runs the full-scale demo
+weekly or on demand and uploads the recording and `pw-eval` report.
+
 The CMake globs use `CONFIGURE_DEPENDS`: adding a `.cpp` under `src/**` or a
 test under `tests/unit/` makes the next build reconfigure itself.
 
@@ -69,7 +74,7 @@ keep it honest.
 | 5 | launcher `procwarden run` | done, scenario 11 |
 | 6 | daemon (monitor / command / enforcer threads, registry restore) | done, scenarios 02–04 |
 | 7 | `.procwarden/` + `init --storage` + history prune | done, tested |
-| 7b | `procwarden settings` + `set ram\|agents\|errors\|policy\|alerts\|range\|idle\|cleanup\|notify` (validates, writes, reloads the daemon) | done, scenarios 18/19 |
+| 7b | `procwarden settings` + `set ram\|agents\|errors\|policy\|alerts\|range\|idle\|cleanup\|notify\|sample\|growth\|grace\|budget-cap` (validates, writes, reloads the daemon) | done, scenarios 18/19 |
 | 7c | `procwarden history` (chart + what the baselines concluded) and `procwarden doctor` (11 checks, `--json`, exit 1 on failure) | done, scenario 19 |
 | 8 | baselines (0.5 GB rounding, active-only samples, per (tool,phase) usual) | done, tested |
 | 9 | decision engine (40/20/10 bands, hysteresis, budget, observe default) | done, tested |
@@ -215,11 +220,13 @@ Nothing here is a stub in delivered code — these are decisions to revisit:
 * **`scale 1.2` full-scale run** — offered, not attempted, because past
   physical RAM the jetsam kill list could reach the agent session itself.
 * Old Word reports in `docs/` describe the C11 prototype; leave them alone.
-* **`set` covers every user-facing key** (`ram`, `agents`, `errors`, `policy`,
-  `alerts`, `range`, `idle`, `cleanup`, `notify`). The remaining tunables
-  (`sample_interval_ms`, `growth_*`, `band_*`, …) are still edited by hand in
-  `config.json` — `src/cli/cmd_settings.cpp` has the validate → write → reload
-  pattern, adding one is a small, mechanical change.
+* **`set` covers every key a user would reach for** (`ram`, `agents`, `errors`,
+  `policy`, `alerts`, `range`, `idle`, `cleanup`, `notify`, `sample`, `growth`,
+  `grace`, `budget-cap`). Still file-only: `ratio_*`, `growth_rise_mb` /
+  `growth_positive`, the `band_*` hysteresis counts, `swapout_*`,
+  `victim_cooldown_samples`, `baseline_*`, `ipc_*` and `demo_*` —
+  `src/cli/cmd_settings.cpp` has the validate → write → reload pattern, adding
+  one is a small, mechanical change.
 * **`--session NAME` reaches the panel** (status-table `name`, shown instead of
   the project when set), and `budget_bytes` came with it, so `top` and the
   dashboard draw a budget bar. Notifications (`set notify on`) are macOS-only

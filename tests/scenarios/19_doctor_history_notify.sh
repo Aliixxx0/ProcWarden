@@ -99,10 +99,21 @@ expect_reject "idle 0 rejected" idle 0
 expect_reject "notify maybe rejected" notify maybe
 expect_reject "cleanup off rejected" cleanup off
 
+expect_ok "sample 500 accepted" sample 500
+expect_ok "growth 4.5 accepted" growth 4.5
+expect_ok "grace 10 accepted" grace 10
+expect_ok "budget-cap 20 accepted" budget-cap 20
+expect_reject "sample 50 rejected" sample 50
+expect_reject "growth 0 rejected" growth 0
+expect_reject "grace 0 rejected" grace 0
+expect_reject "budget-cap 200 rejected" budget-cap 200
+
 # The values really land in the config the daemon reads.
 OUT="$("$BIN/procwarden" settings --json)"
 echo "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["alerts"]=="quiet" and d["notify"] is True and d["idle_seconds"]==120 and d["normal_range"]["low_gb"]==4.0' \
     && pass "settings --json reflects every new key" || fail "settings --json: $OUT"
+echo "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["sample_interval_ms"]==500 and d["grace_ms"]==10000 and d["budget_cap_percent"]==20 and abs(d["growth_mb_s"]-4.5)<1e-9' \
+    && pass "the tuning keys land in the config too" || fail "tuning keys missing: $OUT"
 
 # ---------------------------------------------------------- watch --once ----
 LINES="$("$BIN/procwarden" watch --json --once)"

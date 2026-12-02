@@ -97,6 +97,10 @@ procwarden set range 5-9       # normal range in GB (or `auto` to learn it again
 procwarden set idle 120        # seconds of quiet before a lane counts as idle
 procwarden set notify on       # macOS notification when the band worsens or it acts
 procwarden set cleanup always-ask   # the only allowed value: cleanup always asks
+procwarden set sample 500           # how often the daemon samples, in ms (200-60000)
+procwarden set growth 4.5           # what counts as a growing session, MB/s (0.1-1000)
+procwarden set grace 10             # SIGTERM before SIGKILL, in seconds (1-3600)
+procwarden set budget-cap 20        # the most of RAM a budget may claim, in percent
 ```
 
 `set` validates first (a bad value exits 2 with a readable message), writes

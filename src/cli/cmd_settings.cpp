@@ -140,6 +140,10 @@ void print_set_usage() {
         "  %sprocwarden set idle <seconds>%s       when a quiet lane counts as idle (1-3600)\n"
         "  %sprocwarden set cleanup always-ask%s   cleanup can never run unattended\n"
         "  %sprocwarden set notify <on|off>%s        desktop notification when it matters\n"
+        "  %sprocwarden set sample <ms>%s           how often the daemon samples (200-60000)\n"
+        "  %sprocwarden set growth <MB/s>%s         what counts as a growing session (0.1-1000)\n"
+        "  %sprocwarden set grace <seconds>%s       SIGTERM before SIGKILL (1-3600)\n"
+        "  %sprocwarden set budget-cap <percent>%s  the most of RAM a budget may claim\n"
         "\n"
         "  %sprocwarden settings%s                 show everything with explanations\n"
         "  %sprocwarden doctor%s                   check it all and say how to fix it\n",
@@ -153,6 +157,10 @@ void print_set_usage() {
         theme::value(), theme::reset(),  // idle
         theme::value(), theme::reset(),  // cleanup
         theme::value(), theme::reset(),  // notify
+        theme::value(), theme::reset(),  // sample
+        theme::value(), theme::reset(),  // growth
+        theme::value(), theme::reset(),  // grace
+        theme::value(), theme::reset(),  // budget-cap
         theme::head(), theme::reset(),   // settings
         theme::head(), theme::reset());  // doctor
 }
@@ -268,6 +276,21 @@ int cmd_settings(const std::vector<std::string>& args) {
     if (cfg.watch_dev_servers) watch += watch.empty() ? "dev servers" : ", dev servers";
     if (cfg.watch_package_caches) watch += watch.empty() ? "caches" : ", caches";
     row("watch", watch.empty() ? "nothing" : watch, "what counts as your session");
+    std::printf("\n");
+
+    std::printf("%sTuning%s\n", theme::head(), theme::reset());
+    char sample[16];
+    char grace[16];
+    char cap[16];
+    char growth[32];
+    std::snprintf(sample, sizeof(sample), "%dms", cfg.sample_interval_ms);
+    std::snprintf(grace, sizeof(grace), "%ds", cfg.grace_ms / 1000);
+    std::snprintf(cap, sizeof(cap), "%d%%", cfg.budget_cap_percent);
+    std::snprintf(growth, sizeof(growth), "%.1f MB/s", cfg.growth_mb_s);
+    row("sample", sample, "how often the daemon looks at the machine");
+    row("growth", growth, "what counts as a session growing");
+    row("grace", grace, "SIGTERM gets this long before SIGKILL");
+    row("budget-cap", cap, "the most of RAM a budget may claim");
     std::printf("\n");
 
     std::printf("%sMachine, just measured%s\n", theme::head(), theme::reset());
@@ -445,6 +468,56 @@ int cmd_set(const std::vector<std::string>& args) {
         j["notify"] = on;
         affects = on ? "macOS shows a notification when the band gets worse or an action fires"
                      : "no desktop notifications";
+    } else if (key == "sample") {
+        long ms = 0;
+        if (!parse_int(value, ms) || ms < 200 || ms > 60000) {
+            std::fprintf(stderr,
+                         "procwarden set: sample must be 200..60000 milliseconds (got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["sample_interval_ms"] = static_cast<int>(ms);
+        affects = "the daemon looks at the machine every " + std::to_string(ms) + " ms";
+    } else if (key == "growth") {
+        double mb_s = 0.0;
+        if (value.empty()) {
+            std::fprintf(stderr, "procwarden set: growth needs a number of MB/s\n");
+            return 2;
+        }
+        mb_s = std::strtod(value.c_str(), nullptr);
+        if (mb_s < 0.1 || mb_s > 1000.0) {
+            std::fprintf(stderr,
+                         "procwarden set: growth must be 0.1..1000 MB/s (got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["growth_mb_s"] = mb_s;
+        char text[96];
+        std::snprintf(text, sizeof(text),
+                      "a session counts as growing at %.1f MB/s or more", mb_s);
+        affects = text;
+    } else if (key == "grace") {
+        long seconds = 0;
+        if (!parse_int(value, seconds) || seconds < 1 || seconds > 3600) {
+            std::fprintf(stderr,
+                         "procwarden set: grace must be 1..3600 seconds (got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["grace_ms"] = static_cast<int>(seconds * 1000);
+        affects = "SIGTERM gets " + std::to_string(seconds) +
+                  (seconds == 1 ? " second" : " seconds") + " before SIGKILL";
+    } else if (key == "budget-cap") {
+        long percent = 0;
+        if (!parse_int(value, percent) || percent < 1 || percent > 100) {
+            std::fprintf(stderr,
+                         "procwarden set: budget-cap must be 1..100 percent (got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["budget_cap_percent"] = static_cast<int>(percent);
+        affects = "a session budget can claim at most " + std::to_string(percent) +
+                  "% of RAM";
     } else {
         std::fprintf(stderr, "procwarden set: unknown setting '%s'\n", key.c_str());
         print_set_usage();
@@ -488,6 +561,14 @@ int cmd_set(const std::vector<std::string>& args) {
         if (key == "idle") return std::to_string(c.idle_seconds) + "s";
         if (key == "cleanup") return std::string("always-ask");
         if (key == "notify") return std::string(c.notify ? "on" : "off");
+        if (key == "sample") return std::to_string(c.sample_interval_ms) + "ms";
+        if (key == "grace") return std::to_string(c.grace_ms / 1000) + "s";
+        if (key == "budget-cap") return std::to_string(c.budget_cap_percent) + "%";
+        if (key == "growth") {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%.1f MB/s", c.growth_mb_s);
+            return std::string(buf);
+        }
         return std::string(c.enforce ? "enforce" : "observe");
     };
     const std::string shown = show(after);

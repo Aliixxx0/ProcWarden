@@ -162,3 +162,22 @@ t,used_gb,total_gb,swap_gb,normal_high_gb,pressure,swapout,band,actions,escaped,
 | 130 | `run`: interrupted (`SIGINT`) while queued — `CANCEL` is sent URGENT |
 | 127 | `run`: the workload could not be `execvp`ed (errno reported on stderr) |
 | 128+*n* | the workload was killed by signal *n* |
+
+## 8. CLI JSON outputs
+
+Every command the IDE might shell out to prints exactly one JSON object per
+run (add `--json` where it is not the default). These are part of the same
+contract: adding a field is fine, removing one means bumping `schema`.
+
+| Command | Shape |
+|---|---|
+| `status --json` | the §3 stream object; when the daemon is down it falls back to `{"daemon":false,…}` built from local samples |
+| `watch --json [--once]` | the §3 stream, one line per interval; `--once` prints exactly one line and exits by itself |
+| `settings --json` | all config keys plus `config_path` and `detected:{ram_gb,used_gb,swap_gb,cache_gb}` |
+| `doctor --json` | `{"ok","warn","fail","checks":[{check,status,detail}]}` with `status` in `ok\|warn\|fail`; exit status is 1 when `fail > 0` |
+| `history --json` | `{"days","files","samples","first","last","used_gb":{min,avg,max},"swap_gb":{max},"range":{low_gb,high_gb,mode,learned},"series":[[t,used_gb,swap_gb]]}` |
+| `cleanup plan --json` | `{"hash","state","ram_gb","disk_gb","items":[{label,detail,bytes,kind,status}]}` |
+
+A panel built on these five needs no parsing of human output at all: the
+human forms (`settings`, `doctor`, `history`, `cleanup plan`) are the same data
+with colours and explanations.
