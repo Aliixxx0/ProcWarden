@@ -57,10 +57,19 @@ ENF=$(with_timeout 3 "$BIN/procwarden" watch --json | tail -1 | python3 -c \
 
 "$BIN/procwarden" set ram auto >/dev/null
 sleep 2
+# The runner may have 7 GB rather than 16, and sysctl is not guaranteed to be
+# on PATH: compare the published capacity with the CLI's own auto-detection
+# (settings --json .detected, which reads hw.memsize), within 1 MB.
 TOTAL=$(with_timeout 3 "$BIN/procwarden" status --json | python3 -c \
-    'import json,sys; print(int(json.load(sys.stdin)["total"]))')
-[ "$TOTAL" -gt "$((8 * 1024 * 1024 * 1024))" ] && pass "set ram auto detects the real capacity again" ||
-    fail "capacity did not come back (total=$TOTAL)"
+    'import json,sys; print(json.load(sys.stdin)["total"])')
+REAL=$("$BIN/procwarden" settings --json | python3 -c \
+    'import json,sys; print(int(round(json.load(sys.stdin)["detected"]["ram_gb"]*1073741824)))')
+DIFF=$(( TOTAL > REAL ? TOTAL - REAL : REAL - TOTAL ))
+if [ -n "$TOTAL" ] && [ "$DIFF" -lt 1048576 ]; then
+    pass "set ram auto detects the real capacity again ($REAL bytes)"
+else
+    fail "capacity did not come back (total=$TOTAL, detected=$REAL)"
+fi
 
 # ------------------------------------------------------------- bad values --
 expect_rejected() {  # expect_rejected <label> <args...>

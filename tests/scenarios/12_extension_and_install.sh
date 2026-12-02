@@ -41,25 +41,32 @@ else
 fi
 
 # (b) install --no-start: only the temp HOME is written.
-"$BIN/procwarden" install --no-start --no-init > "$WORK/install.out" 2>&1
 PLIST="$HOME/Library/LaunchAgents/com.procwarden.daemon.plist"
-if [ -f "$PLIST" ]; then
-    pass "launchd plist written under the temporary HOME"
-else
-    fail "no plist ($PLIST)"
-fi
-[ -f "$HOME/.procwarden/install.json" ] && pass "install record written" ||
-    fail "no install.json"
+# install refuses first when graphify is missing (that gate is asserted above),
+# so it only writes files - and is only checked here - where graphify exists.
+if have_graphify; then
+    "$BIN/procwarden" install --no-start --no-init > "$WORK/install.out" 2>&1
+    if [ -f "$PLIST" ]; then
+        pass "launchd plist written under the temporary HOME"
+    else
+        fail "no plist ($PLIST)"
+    fi
+    [ -f "$HOME/.procwarden/install.json" ] && pass "install record written" ||
+        fail "no install.json"
 
-# (c) uninstall reverses it.
-"$BIN/procwarden" uninstall > "$WORK/uninstall.out" 2>&1
-if [ ! -f "$PLIST" ]; then
-    pass "plist removed"
+    # (c) uninstall reverses it.
+    "$BIN/procwarden" uninstall > "$WORK/uninstall.out" 2>&1
+    if [ ! -f "$PLIST" ]; then
+        pass "plist removed"
+    else
+        fail "plist still present"
+    fi
+    [ -f "$HOME/.procwarden/install.json" ] && fail "install.json still present" ||
+        pass "install record removed"
 else
-    fail "plist still present"
+    skip "install writes the LaunchAgent (graphify missing, install refuses)"
+    skip "uninstall reverses it (nothing was installed)"
 fi
-[ -f "$HOME/.procwarden/install.json" ] && fail "install.json still present" ||
-    pass "install record removed"
 
 [ -n "$FAILED" ] && finish 1
 finish 0
