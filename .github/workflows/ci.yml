@@ -1,0 +1,53 @@
+# Build + tests on every push. Two things to know:
+#   * `pw-tests` is the fast gate (70 cases); the scenario suite needs a whole
+#     machine for ~7 minutes and is run here too, except the graphify gate.
+#   * The sanitizer runtimes are broken on some macOS/toolchain pairs
+#     (docs/DEVIATIONS.md DEV-002), so `ubsan` is the sanitizer job, not ASan.
+
+name: ci
+
+on:
+  push:
+    branches: [production, ProcWarden, main]
+  pull_request:
+    branches: [production, ProcWarden, main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (release)
+        run: cmake --preset release
+
+      - name: Build (release, warnings are errors)
+        run: cmake --build --preset release
+
+      - name: Unit tests
+        run: ./build/release/bin/pw-tests
+
+      - name: Build + unit tests (ubsan)
+        run: |
+          cmake --preset ubsan
+          cmake --build --preset ubsan
+          ./build/ubsan/bin/pw-tests
+
+      - name: Scenario suite (throw-away $HOME, self-cleaning)
+        run: |
+          # Scenario 18 asserts the graphify prerequisite, which needs the
+          # graphify library installed on the runner; skip only that one when
+          # it is missing.
+          if command -v graphify >/dev/null 2>&1; then
+            bash tests/scenarios/run_all.sh
+          else
+            echo "graphify not on PATH - running every scenario except 18_settings_and_look"
+            for s in tests/scenarios/[0-9][0-9]_*.sh; do
+              case "$s" in
+                *18_settings_and_look*) continue ;;
+              esac
+              bash "$s" || exit 1
+            done
+          fi
