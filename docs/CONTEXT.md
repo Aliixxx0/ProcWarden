@@ -50,9 +50,17 @@ Current state of those gates (as of the last commit):
 | `fullscale_demo.sh` | opt-in, see §6 |
 
 CI (`.github/workflows/`): `ci.yml` builds both presets and runs unit tests +
-the scenario suite on every push (skipping only scenario 18 when the graphify
-library is absent from the runner); `fullscale.yml` runs the full-scale demo
-weekly or on demand and uploads the recording and `pw-eval` report.
+the scenario suite on every push; `fullscale.yml` runs the full-scale demo
+weekly or on demand and uploads the recording and `pw-eval` report. The suite
+runs unmodified on a runner: it skips the graphify-only assertions when the
+library is absent and bounds every read with `with_timeout`.
+
+**Reading CI from this machine:** `gh` is authenticated here (Aliixxx0), so
+`gh run list --limit 5` and `gh run view <id> --log-failed` give the real
+failure text - use them before guessing anything. The logged-out HTML pages are
+cached and showed stale run lists; the workflow also re-emits failures as
+`::error::` annotations, readable without login. Unauthenticated API calls are
+limited to 60/hour, so do not poll them.
 
 The CMake globs use `CONFIGURE_DEPENDS`: adding a `.cpp` under `src/**` or a
 test under `tests/unit/` makes the next build reconfigure itself.

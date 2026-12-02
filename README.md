@@ -1,5 +1,7 @@
 # ProcWarden
 
+[![ci](https://github.com/Aliixxx0/ProcWarden/actions/workflows/ci.yml/badge.svg)](https://github.com/Aliixxx0/ProcWarden/actions/workflows/ci.yml)
+
 **A memory warden for AI coding sessions on macOS.**
 
 ProcWarden watches the work that coding sessions leave behind: OpenCode agents
