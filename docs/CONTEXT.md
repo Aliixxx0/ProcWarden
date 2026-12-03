@@ -45,9 +45,22 @@ Current state of those gates (as of the last commit):
 | Gate | Result |
 |---|---|
 | presets `debug` / `ubsan` / `tsan` / `release` | all build clean with `-Wall -Wextra -Wpedantic -Werror` |
-| `pw-tests` | **68 cases / 354 assertions, all pass** (release and ubsan) |
-| `tests/scenarios/run_all.sh` | **12/12 pass** |
+| `pw-tests` | **70 cases / 380 assertions, all pass** (release and ubsan) |
+| `tests/scenarios/run_all.sh` | **19 scripts** (see §5 for how to add one) |
 | `fullscale_demo.sh` | opt-in, see §6 |
+
+CI (`.github/workflows/`): `ci.yml` builds both presets and runs unit tests +
+the scenario suite on every push; `fullscale.yml` runs the full-scale demo
+weekly or on demand and uploads the recording and `pw-eval` report. The suite
+runs unmodified on a runner: it skips the graphify-only assertions when the
+library is absent and bounds every read with `with_timeout`.
+
+**Reading CI from this machine:** `gh` is authenticated here (Aliixxx0), so
+`gh run list --limit 5` and `gh run view <id> --log-failed` give the real
+failure text - use them before guessing anything. The logged-out HTML pages are
+cached and showed stale run lists; the workflow also re-emits failures as
+`::error::` annotations, readable without login. Unauthenticated API calls are
+limited to 60/hour, so do not poll them.
 
 The CMake globs use `CONFIGURE_DEPENDS`: adding a `.cpp` under `src/**` or a
 test under `tests/unit/` makes the next build reconfigure itself.
@@ -69,11 +82,16 @@ keep it honest.
 | 5 | launcher `procwarden run` | done, scenario 11 |
 | 6 | daemon (monitor / command / enforcer threads, registry restore) | done, scenarios 02–04 |
 | 7 | `.procwarden/` + `init --storage` + history prune | done, tested |
+| 7b | `procwarden settings` + `set ram\|agents\|errors\|policy\|alerts\|range\|idle\|cleanup\|notify\|sample\|growth\|grace\|budget-cap` (validates, writes, reloads the daemon) | done, scenarios 18/19 |
+| 7c | `procwarden history` (chart + what the baselines concluded) and `procwarden doctor` (11 checks, `--json`, exit 1 on failure) | done, scenario 19 |
 | 8 | baselines (0.5 GB rounding, active-only samples, per (tool,phase) usual) | done, tested |
 | 9 | decision engine (40/20/10 bands, hysteresis, budget, observe default) | done, tested |
 | 10 | enforcer (TERM→CONT→grace→KILL, renice, EPERM log, ≈freed estimate) | done, tested |
 | 11 | cleanup planner + approval by hash + re-plan on approve | done, scenarios 08/09 |
 | 12 | publisher, `watch --json`, `top`, `ctl`, `install`/`uninstall` | done, scenarios 07/12 |
+| 12b | two terminal looks (`src/cli/theme.hpp`): settings = cyan/yellow, live = band-coloured with RAM **percent + bar + number + 120 s chart**, swap and cache; `--color=always\|never\|auto` + `NO_COLOR` | done, scenario 18 |
+| 12c | `top` keys: arrows, `p`/`r`, `x` (asks), `X` (force), `q`/`Q`, `Esc Esc` → "Are you sure?" | done, pty-tested |
+| 12d | `install` refuses until **graphify** is installed, then reports it in the checklist | done, scenario 18 |
 | 13 | scenarios, `procwardend --record`, `pw-eval`, docs | done, this file |
 
 ---
@@ -134,7 +152,26 @@ Binaries: `procwardend`, `procwarden`, `pw-sim`, `pw-tests`, `pw-eval`
 * Every scenario exports a throw-away `$HOME`; never point one at the real
   `~/.procwarden`. `common.sh` has the helpers (`start_daemon`, `set_config`,
   `watch_json`, `json_field`, `session_members`).
-* `watch --json` **never ends** — always bound it: `timeout 3 … watch --json`.
+* **Never put cleanup on an `EXIT` trap in a scenario.** bash fires EXIT traps
+  inside every `VAR="$(…)"`, and bash 3.2 gives no way to recognise that
+  context: `BASH_SUBSHELL` reads *0* there, `jobs` is inherited, and even
+  `$(exec sh -c 'echo $PPID')` reports the top-level pid - so a mid-run
+  substitution used to kill the daemon and delete `$WORK` halfway through a
+  scenario (this cost real debugging time). Scenarios instead call
+  `finish <code>` explicitly (cleanup + exit) and trap only INT/TERM, which
+  subshells do *not* inherit. `run_all.sh` sweeps `pw-scenario*` daemons after
+  each script as a safety net. **When you add a scenario: end it with
+  `finish 0`, and use `finish 1` instead of every early `exit`.**
+* **Use `with_timeout <secs> <cmd>` from `common.sh`, never bare `timeout`** —
+  it is not guaranteed on every macOS (a CI runner did not have it, which
+  failed the suite there), and the fallback polls instead of spawning a
+  watchdog, because a watchdog's orphaned `sleep` would hold our stdout open
+  and hang whoever launched us.
+* **Guard graphify-only assertions with `have_graphify` / `skip`.** Runners do
+  not have graphify, and `install`/`doctor` correctly refuse without it - so
+  assert that they refuse, rather than that they succeed.
+* `watch --json` **never ends** — always bound it: `with_timeout 3 … watch --json`.
+  The dashboard (`watch` without `--json`) exits on EPIPE like the JSON stream.
 * Orphaned `pw-sim` workers survive a killed launcher; scenarios clean up in
   `trap`. Check `pgrep -fl pw-sim` before you start, and again before you leave.
 * `fullscale_demo.sh` is **not** in `run_all.sh`: it takes the machine for ~a
@@ -199,6 +236,17 @@ Nothing here is a stub in delivered code — these are decisions to revisit:
 * **`scale 1.2` full-scale run** — offered, not attempted, because past
   physical RAM the jetsam kill list could reach the agent session itself.
 * Old Word reports in `docs/` describe the C11 prototype; leave them alone.
+* **`set` covers every key a user would reach for** (`ram`, `agents`, `errors`,
+  `policy`, `alerts`, `range`, `idle`, `cleanup`, `notify`, `sample`, `growth`,
+  `grace`, `budget-cap`). Still file-only: `ratio_*`, `growth_rise_mb` /
+  `growth_positive`, the `band_*` hysteresis counts, `swapout_*`,
+  `victim_cooldown_samples`, `baseline_*`, `ipc_*` and `demo_*` —
+  `src/cli/cmd_settings.cpp` has the validate → write → reload pattern, adding
+  one is a small, mechanical change.
+* **`--session NAME` reaches the panel** (status-table `name`, shown instead of
+  the project when set), and `budget_bytes` came with it, so `top` and the
+  dashboard draw a budget bar. Notifications (`set notify on`) are macOS-only
+  (`osascript`) and throttled to one a minute in the monitor.
 
 ---
 

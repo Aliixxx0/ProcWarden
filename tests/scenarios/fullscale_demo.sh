@@ -43,10 +43,48 @@ cleanup() {
     echo
     echo "recording kept at: $CSV"
 }
-trap cleanup EXIT INT TERM
+
+# Explicit teardown only: there is no EXIT trap, because bash fires EXIT traps
+# inside every VAR="$(…)" subshell and would tear the recording down midway.
+# INT/TERM are not inherited by subshells, so they are safe.
+finish() {
+    local rc=${1:-0}
+    cleanup
+    trap - INT TERM
+    exit "$rc"
+}
+trap 'finish 130' INT
+trap 'finish 143' TERM
 
 pass() { printf '  ok   %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1"; FAILED=1; }
+
+# `timeout` is not guaranteed on every macOS (same fallback as common.sh):
+# bound the command, TERM it if the window expires, then KILL the stragglers.
+# Polls rather than spawning a watchdog, so no orphaned `sleep` keeps this
+# script's stdout open after we are done.
+with_timeout() {
+    local secs=$1
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$secs" "$@"
+        return $?
+    fi
+    "$@" &
+    local pid=$!
+    local start=$SECONDS
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ $((SECONDS - start)) -ge "$secs" ]; then
+            kill -TERM "$pid" 2>/dev/null
+            sleep 2
+            kill -KILL "$pid" 2>/dev/null
+            break
+        fi
+        sleep 0.2
+    done
+    wait "$pid"
+    return $?
+}
 
 echo "== full-scale demo: pw-sim demo --scale $SCALE for ${SECONDS_TO_RUN}s"
 "$BIN/procwardend" --log "$LOG" --record "$CSV" &
@@ -55,7 +93,7 @@ for _ in $(seq 1 60); do
     "$BIN/procwarden" status >/dev/null 2>&1 && break
     sleep 0.25
 done
-"$BIN/procwarden" status >/dev/null 2>&1 || { echo "daemon did not start" >&2; exit 1; }
+"$BIN/procwarden" status >/dev/null 2>&1 || { echo "daemon did not start" >&2; finish 1; }
 sleep 1
 
 START_USED=""
@@ -72,7 +110,7 @@ except Exception:
 done
 echo "  baseline used = ${START_USED:-?} GB"
 
-timeout -s KILL "$SECONDS_TO_RUN" "$BIN/procwarden" run --project "$WORK" -- \
+with_timeout "$SECONDS_TO_RUN" "$BIN/procwarden" run --project "$WORK" -- \
     "$BIN/pw-sim" demo --scale 1.0 > "$WORK/demo.out" 2>&1 &
 LAUNCHER=$!
 sleep 3
@@ -81,7 +119,7 @@ SAMPLES=$((SECONDS_TO_RUN / 5))
 for i in $(seq 1 "$SAMPLES"); do
     sleep 5
     N=$(pgrep -f "pw-sim __worker" | wc -l | tr -d ' ')
-    FP=$(timeout 3 "$BIN/procwarden" watch --json 2>/dev/null | tail -1 | python3 -c '
+    FP=$(with_timeout 3 "$BIN/procwarden" watch --json 2>/dev/null | tail -1 | python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -167,5 +205,5 @@ EVAL_RC=$?
 echo
 [ $SUMMARY_RC -eq 0 ] && pass "recording analysed" || fail "no samples recorded"
 [ $EVAL_RC -eq 0 ] && pass "pw-eval produced a report" || fail "pw-eval failed"
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

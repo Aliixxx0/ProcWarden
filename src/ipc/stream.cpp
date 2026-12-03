@@ -36,6 +36,7 @@ std::string status_to_json(const StatusTable& t) {
     // (ids, members, owner) are what `ctl` and `cleanup` need to be driven
     // from that same stream.
     nlohmann::json j;
+    j["schema"] = 1;  // bumped only when a field an IDE reader uses is removed
     j["sample_no"] = t.header.sample_no;
     j["t"] = static_cast<double>(t.header.t_usec) / 1e6;
     j["t_usec"] = t.header.t_usec;
@@ -52,7 +53,10 @@ std::string status_to_json(const StatusTable& t) {
     json ram;
     ram["used_gb"] = static_cast<double>(t.sys.used) / kGiB;
     ram["total_gb"] = static_cast<double>(t.sys.total) / kGiB;
+    ram["cached_gb"] = static_cast<double>(t.sys.cache) / kGiB;
+    ram["free_gb"] = static_cast<double>(t.sys.phys_free) / kGiB;
     j["ram"] = std::move(ram);
+    j["cache_gb"] = static_cast<double>(t.sys.cache) / kGiB;
     json swap;
     swap["used_mb"] = static_cast<double>(t.sys.swap_used) / kMiB;
     j["swap"] = std::move(swap);
@@ -68,6 +72,8 @@ std::string status_to_json(const StatusTable& t) {
         o["id"] = s.id;
         o["tool"] = std::string(s.tool, strnlen(s.tool, sizeof(s.tool)));
         o["project"] = std::string(s.project, strnlen(s.project, sizeof(s.project)));
+        o["name"] = std::string(s.name, strnlen(s.name, sizeof(s.name)));
+        o["budget_gb"] = static_cast<double>(s.budget_bytes) / kGiB;
         o["state"] = session_state_name(static_cast<SessionState>(s.state));
         o["members"] = s.members;
         o["gb"] = static_cast<double>(s.footprint) / kGiB;

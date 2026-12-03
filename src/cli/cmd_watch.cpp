@@ -15,15 +15,21 @@ namespace pw {
 
 int cmd_watch(const std::vector<std::string>& args) {
     bool json = false;
+    bool once = false;
     int interval = 500;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "--json") {
             json = true;
+        } else if (args[i] == "--once") {
+            once = true;  // one line (or one frame) and exit - for scripts
         } else if (args[i] == "--interval" && i + 1 < args.size()) {
             interval = std::atoi(args[++i].c_str());
             if (interval < 100) interval = 100;
         } else {
-            std::fprintf(stderr, "procwarden watch: unknown option %s\n", args[i].c_str());
+            std::fprintf(stderr,
+                         "procwarden watch: unknown option %s\n"
+                         "usage: procwarden watch [--json] [--once] [--interval MS]\n",
+                         args[i].c_str());
             return 2;
         }
     }
@@ -66,7 +72,11 @@ int cmd_watch(const std::vector<std::string>& args) {
                 break;
         } else {
             draw_dashboard(copy);
+            // `procwarden watch | head -8`: the reader is gone, so every write
+            // now fails. Leave instead of spinning on a broken pipe.
+            if (ferror(stdout)) break;
         }
+        if (once) break;  // one sample is what --once promised
         cli_sleep_ms(interval);
     }
     if (!json) std::printf("\n");
@@ -87,7 +97,18 @@ int cmd_status(const std::vector<std::string>& args) {
     auto client = Client::connect(true);
     if (client.ok()) {
         StatusTable copy {};
+        // The daemon publishes on its first sample (~1 s). Wait for real
+        // numbers instead of printing an empty table.
+        for (int i = 0; i < 6; ++i) {
+            if (client.value().refresh(copy) && copy.sys.total > 0) break;
+            cli_sleep_ms(250);
+        }
         if (client.value().refresh(copy)) {
+            if (copy.sys.total == 0) {
+                std::fprintf(stderr,
+                             "procwarden status: the daemon has not published a sample yet\n");
+                return 1;
+            }
             if (json)
                 std::printf("%s\n", status_to_json(copy).c_str());
             else

@@ -4,7 +4,7 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 
-start_daemon || exit 1
+start_daemon || finish 1
 
 ENF="$(json_field 'd["enforce"]')"
 case "$ENF" in
@@ -48,5 +48,5 @@ esac
 
 grep -q "settings reloaded" "$LOG" && pass "settings reload logged" || fail "reload not logged"
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

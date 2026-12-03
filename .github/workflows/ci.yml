@@ -1,0 +1,72 @@
+# Build + tests on every push. Two things to know:
+#   * `pw-tests` is the fast gate (70 cases); the scenario suite needs a whole
+#     machine for ~7 minutes and runs here too, in full.
+#   * The sanitizer runtimes are broken on some macOS/toolchain pairs
+#     (docs/DEVIATIONS.md DEV-002), so `ubsan` is the sanitizer job, not ASan.
+# Failures are re-emitted as ::error:: annotations, so a red run is readable
+# from the public check-runs API without signing in.
+
+name: ci
+
+on:
+  push:
+    branches: [production, ProcWarden, main]
+  pull_request:
+    branches: [production, ProcWarden, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure (release)
+        run: cmake --preset release
+
+      - name: Build (release, warnings are errors)
+        run: cmake --build --preset release
+
+      - name: Unit tests
+        # Failures are re-emitted as ::error:: annotations so the run is
+        # diagnosable from the public check-runs API without signing in.
+        run: |
+          set -o pipefail
+          if ! ./build/release/bin/pw-tests 2>&1 | tee unit-tests.log; then
+            grep -E "ERROR|TEST CASE" unit-tests.log | tail -40 | sed 's/^/::error::/' || true
+            exit 1
+          fi
+
+      - name: Build + unit tests (ubsan)
+        run: |
+          set -o pipefail
+          cmake --preset ubsan
+          cmake --build --preset ubsan
+          if ! ./build/ubsan/bin/pw-tests 2>&1 | tee ubsan-tests.log; then
+            grep -E "ERROR|TEST CASE" ubsan-tests.log | tail -40 | sed 's/^/::error::/' || true
+            exit 1
+          fi
+
+      - name: Environment (so a failure is diagnosable from this log alone)
+        run: |
+          sw_vers
+          cmake --version | head -1
+          for c in bash timeout graphify python3; do
+            printf '%-9s %s\n' "$c" "$(command -v "$c" || echo MISSING)"
+          done
+
+      - name: Scenario suite (throw-away $HOME, self-cleaning)
+        # The suite is runner-agnostic: it skips the graphify-only assertions
+        # when the library is absent and bounds every read with a watchdog, so
+        # it needs no branch-specific logic here. Failures become annotations.
+        run: |
+          set -o pipefail
+          if ! bash tests/scenarios/run_all.sh 2>&1 | tee suite.log; then
+            echo "::error::scenario suite failed - failing checks:"
+            grep -E '^(== |  FAIL|  skip)' suite.log | sed 's/^/::error::/' || true
+            exit 1
+          fi

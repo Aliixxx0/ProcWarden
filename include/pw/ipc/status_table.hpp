@@ -39,6 +39,7 @@ struct StatusSys {
     uint64_t used = 0;
     uint64_t phys_free = 0;
     uint64_t compressed = 0;
+    uint64_t cache = 0;  // inactive + purgeable + speculative file pages
     uint64_t swap_used = 0;
     uint64_t swap_total = 0;
     uint32_t pressure_level = 1;  // 1 normal, 2 warning, 4 critical
@@ -59,12 +60,14 @@ struct StatusSession {
     int32_t id = 0;
     char tool[24] = {};
     char project[48] = {};
+    char name[48] = {};  // --session NAME, empty when not given
     uint32_t phase_mask = 0;
     uint8_t state = 0;
     uint8_t pad[3] = {};
     uint32_t members = 0;
     uint64_t footprint = 0;
     uint64_t rss_upper = 0;
+    uint64_t budget_bytes = 0;  // 0 = no budget set
     double usual_gb = 0.0;
     double ratio = 0.0;
     uint8_t owner_alive = 1;

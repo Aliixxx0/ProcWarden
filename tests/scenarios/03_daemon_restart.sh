@@ -4,18 +4,18 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 
-start_daemon || exit 1
+start_daemon || finish 1
 
 run_in_session --phase Test -- "$BIN/pw-sim" agent --phase Test --mb 70
 sleep 4
 LINE="$(watch_json)"
 SID="$(json_get "$LINE" 'max(s["id"] for s in d["sessions"])' 2>/dev/null)"
-[ -n "$SID" ] || { fail "no session before restart"; exit 1; }
+[ -n "$SID" ] || { fail "no session before restart"; finish 1; }
 BEFORE="$(session_members "$SID")"
 
 stop_daemon
 sleep 1
-start_daemon || exit 1
+start_daemon || finish 1
 sleep 3
 
 LINE="$(watch_json)"
@@ -42,5 +42,5 @@ fi
 grep -q "monitoring 1 restored sessions" "$LOG" && pass "startup logged the restore" ||
     fail "restore not logged"
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

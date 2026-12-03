@@ -79,6 +79,15 @@ const char* detach_name(DetachPolicy p) {
     return "keep";
 }
 
+LogLevel log_level_for(ErrorLevel e) {
+    switch (e) {
+        case ErrorLevel::Quiet: return LogLevel::Warn;
+        case ErrorLevel::Verbose: return LogLevel::Debug;
+        case ErrorLevel::Normal: break;
+    }
+    return LogLevel::Info;
+}
+
 void sleep_ms(int ms) {
     if (ms <= 0) return;
     struct timespec ts {};
@@ -184,6 +193,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     st.cfg = cfg.value();
+    log_set_level(log_level_for(st.cfg.errors));  // `procwarden set errors …`
     st.registry_path = procwarden_home() + "/registry.json";
     st.history_dir = procwarden_home() + "/history";
     st.record_path = record_path;
@@ -289,6 +299,7 @@ int main(int argc, char** argv) {
             st.sig_hup.clear();
             auto reloaded = Config::load("");
             if (reloaded.ok()) {
+                log_set_level(log_level_for(reloaded.value().errors));
                 LockGuard guard(st.mu);
                 st.cfg = reloaded.value();
                 st.rules_cache.clear();

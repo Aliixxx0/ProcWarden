@@ -5,7 +5,7 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 
-start_daemon || exit 1
+start_daemon || finish 1
 
 # (a) fake extension: five lines, all valid JSON, ~500 ms apart.
 OUT="$("$BIN/procwarden" watch --json | head -5 | python3 -c '
@@ -32,7 +32,7 @@ else
 fi
 
 # A pipe that closes early must end the watcher instead of looping on EPIPE.
-timeout 10 bash -c "'$BIN/procwarden' watch --json | head -1 >/dev/null"
+with_timeout 10 bash -c "'$BIN/procwarden' watch --json | head -1 >/dev/null"
 RC=$?
 if [ $RC -eq 0 ] || [ $RC -eq 141 ]; then
     pass "watch exits when its stdout closes"
@@ -41,25 +41,32 @@ else
 fi
 
 # (b) install --no-start: only the temp HOME is written.
-"$BIN/procwarden" install --no-start --no-init > "$WORK/install.out" 2>&1
 PLIST="$HOME/Library/LaunchAgents/com.procwarden.daemon.plist"
-if [ -f "$PLIST" ]; then
-    pass "launchd plist written under the temporary HOME"
-else
-    fail "no plist ($PLIST)"
-fi
-[ -f "$HOME/.procwarden/install.json" ] && pass "install record written" ||
-    fail "no install.json"
+# install refuses first when graphify is missing (that gate is asserted above),
+# so it only writes files - and is only checked here - where graphify exists.
+if have_graphify; then
+    "$BIN/procwarden" install --no-start --no-init > "$WORK/install.out" 2>&1
+    if [ -f "$PLIST" ]; then
+        pass "launchd plist written under the temporary HOME"
+    else
+        fail "no plist ($PLIST)"
+    fi
+    [ -f "$HOME/.procwarden/install.json" ] && pass "install record written" ||
+        fail "no install.json"
 
-# (c) uninstall reverses it.
-"$BIN/procwarden" uninstall > "$WORK/uninstall.out" 2>&1
-if [ ! -f "$PLIST" ]; then
-    pass "plist removed"
+    # (c) uninstall reverses it.
+    "$BIN/procwarden" uninstall > "$WORK/uninstall.out" 2>&1
+    if [ ! -f "$PLIST" ]; then
+        pass "plist removed"
+    else
+        fail "plist still present"
+    fi
+    [ -f "$HOME/.procwarden/install.json" ] && fail "install.json still present" ||
+        pass "install record removed"
 else
-    fail "plist still present"
+    skip "install writes the LaunchAgent (graphify missing, install refuses)"
+    skip "uninstall reverses it (nothing was installed)"
 fi
-[ -f "$HOME/.procwarden/install.json" ] && fail "install.json still present" ||
-    pass "install record removed"
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

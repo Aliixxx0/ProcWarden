@@ -6,7 +6,7 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 
-start_daemon || exit 1
+start_daemon || finish 1
 
 # An unrelated, unmanaged process.
 sleep 300 &
@@ -34,7 +34,7 @@ run_in_session --phase Test -- "$BIN/pw-sim" agent --phase Test --mb 50
 sleep 4
 SID="$(active_session_id)"
 ROOT="$(json_field "[p['pid'] for p in d['procs'] if p['sess_id']==$SID][0]")"
-[ -n "$ROOT" ] || { fail "no managed process to test"; exit 1; }
+[ -n "$ROOT" ] || { fail "no managed process to test"; finish 1; }
 
 "$BIN/procwarden" ctl kill "pid:$ROOT" --confirm >/dev/null 2>&1
 sleep 2
@@ -55,5 +55,5 @@ else
     fail "stale target was accepted"
 fi
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

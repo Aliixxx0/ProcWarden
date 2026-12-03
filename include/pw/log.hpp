@@ -9,6 +9,8 @@ enum class LogLevel { Debug, Info, Warn, Error };
 // Opens ~/.procwarden/warden.log (appends). Safe to call once per process.
 void log_open(const std::string& path);
 void log_set_console(bool on);
+// Below this level nothing is written (procwarden set errors quiet|normal|verbose).
+void log_set_level(LogLevel min);
 void log_close();
 
 // One line per event: ISO-time level module session rule message

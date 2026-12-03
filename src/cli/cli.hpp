@@ -37,6 +37,8 @@ struct Client {
 std::string fmt_bytes(uint64_t bytes);
 std::string fmt_gb(uint64_t bytes);
 std::string hash_hex(uint64_t hash);
+// Absolute path of an executable on PATH, or "" (used by install and doctor).
+std::string which_command(const std::string& name);
 void cli_sleep_ms(int ms);
 std::string status_to_json(const StatusTable& t);
 void draw_dashboard(const StatusTable& t);
@@ -44,6 +46,10 @@ void print_status_line(const StatusTable& t);
 
 int cmd_run(const std::vector<std::string>& args);
 int cmd_init(const std::vector<std::string>& args);
+int cmd_settings(const std::vector<std::string>& args);
+int cmd_set(const std::vector<std::string>& args);
+int cmd_doctor(const std::vector<std::string>& args);
+int cmd_history(const std::vector<std::string>& args);
 int cmd_watch(const std::vector<std::string>& args);
 int cmd_status(const std::vector<std::string>& args);
 int cmd_ctl(const std::vector<std::string>& args);

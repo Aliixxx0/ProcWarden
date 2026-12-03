@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "pw/config.hpp"
+#include "pw/log.hpp"
 #include "pw/core/baseline.hpp"
 #include "pw/core/cleanup.hpp"
 #include "pw/core/decision.hpp"
@@ -66,6 +67,7 @@ struct DaemonState {
     std::map<int32_t, double> usual_gb;
     std::map<int32_t, uint64_t> ratio_since;
     std::map<int32_t, uint64_t> detach_deadline;
+    uint64_t last_notify_usec = 0;  // desktop notifications are throttled
     std::map<std::string, PhaseRules> rules_cache;
     NormalRange normal;
 
@@ -101,6 +103,9 @@ void reply(DaemonState& st, const PwMsg& req, int32_t code, const std::string& t
 void request_stop(DaemonState& st);
 void sleep_ms(int ms);
 uint64_t now_usec();
+
+// `procwarden set errors …` -> the level the daemon logs at.
+LogLevel log_level_for(ErrorLevel e);
 
 void sync_registry_locked(DaemonState& st);
 void save_registry(DaemonState& st);

@@ -40,6 +40,10 @@ Result<MemSample> mem_sample() {
     s.wired = static_cast<uint64_t>(vm.wire_count) * page;
     s.compressed = static_cast<uint64_t>(vm.compressor_page_count) * page;
     s.phys_free = static_cast<uint64_t>(vm.free_count) * page;
+    // File cache the kernel can drop without touching anyone's memory:
+    // inactive + purgeable + speculative pages.
+    s.cached = static_cast<uint64_t>(vm.inactive_count + vm.purgeable_count +
+                                     vm.speculative_count) * page;
     s.swapouts = vm.swapouts;
 
     // Estimate used RAM: active + wired + compressor pages.

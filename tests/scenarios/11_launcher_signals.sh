@@ -4,7 +4,7 @@
 . "$(dirname "$0")/common.sh"
 scenario_setup
 
-start_daemon || exit 1
+start_daemon || finish 1
 
 # (a) exec failure: 127 plus a readable message, never a silent exit.
 OUT="$("$BIN/procwarden" run --project "$PROJECT" -- /definitely/not/a/command 2>&1)"
@@ -23,9 +23,9 @@ esac
 run_in_session --phase Test -- "$BIN/pw-sim" agent --phase Test --mb 60
 sleep 4
 SID="$(active_session_id)"
-[ -n "$SID" ] || { fail "no session"; exit 1; }
+[ -n "$SID" ] || { fail "no session"; finish 1; }
 PGID="$(json_field "[p['pgid'] for p in d['procs'] if p['sess_id']==$SID][0]")"
-[ -n "$PGID" ] || { fail "no process group"; exit 1; }
+[ -n "$PGID" ] || { fail "no process group"; finish 1; }
 
 kill -INT "$RUN_PID"
 wait "$RUN_PID"
@@ -52,5 +52,5 @@ else
     fail "session still has members"
 fi
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

@@ -5,13 +5,13 @@
 scenario_setup
 
 set_config '{"max_active_sessions":1}'
-start_daemon || exit 1
+start_daemon || finish 1
 
 # Session A holds the only slot.
 run_in_session --wait 300 -- "$BIN/pw-sim" agent --phase Plan --mb 60
 sleep 4
 A="$(active_session_id)"
-[ -n "$A" ] || { fail "session A not admitted"; exit 1; }
+[ -n "$A" ] || { fail "session A not admitted"; finish 1; }
 
 # (a) --wait 3 -> exit 75 with a queue message
 OUT="$("$BIN/procwarden" run --project "$PROJECT" --wait 3 -- \
@@ -48,5 +48,5 @@ else
     fail "CANCEL not logged"
 fi
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

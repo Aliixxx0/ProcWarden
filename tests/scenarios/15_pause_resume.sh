@@ -2,13 +2,13 @@
 # Verify actual process state, not merely acknowledgement of the command.
 . "$(dirname "$0")/common.sh"
 scenario_setup
-start_daemon || exit 1
+start_daemon || finish 1
 run_in_session --pausable --phase Test -- /bin/sleep 120
 sleep 4
 SID="$(active_session_id)"
-[ -n "$SID" ] || { fail "no session"; exit 1; }
+[ -n "$SID" ] || { fail "no session"; finish 1; }
 PID="$(json_field "[p['pid'] for p in d['procs'] if p['sess_id']==$SID][0]")"
-[ -n "$PID" ] || { fail "no managed process"; exit 1; }
+[ -n "$PID" ] || { fail "no managed process"; finish 1; }
 state() { ps -o state= -p "$PID" | tr -d ' '; }
 wait_state() {
     local wanted="$1" s
@@ -35,4 +35,5 @@ else
 fi
 # Ensure the test-owned workload is not left stopped on failure.
 kill -CONT "$PID" 2>/dev/null || true
-[ -z "$FAILED" ]
+if [ -n "$FAILED" ]; then finish 1; fi
+finish 0

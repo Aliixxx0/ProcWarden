@@ -11,23 +11,11 @@
 #include <nlohmann/json.hpp>
 
 #include "cli.hpp"
+#include "theme.hpp"
 #include "pw/config.hpp"
 
 namespace pw {
 namespace {
-
-std::string which(const std::string& name) {
-    const std::string cmd = "command -v " + name + " 2>/dev/null";
-    FILE* pipe = popen(cmd.c_str(), "r");
-    if (pipe == nullptr) return std::string();
-    char buf[1024] = {};
-    std::string out;
-    if (std::fgets(buf, sizeof(buf), pipe) != nullptr) out = buf;
-    pclose(pipe);
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
-        out.pop_back();
-    return out;
-}
 
 std::string xml_escape(const std::string& s) {
     std::string out;
@@ -64,14 +52,52 @@ bool have_extension(const std::string& self_dir, std::string& vsix) {
 std::string daemon_path(const std::string& self_path) {
     namespace fs = std::filesystem;
     std::string self = self_path;
-    if (self.find('/') == std::string::npos) self = which(self_path);
+    if (self.find('/') == std::string::npos) self = which_command(self_path);
     fs::path daemon;
     if (!self.empty()) daemon = fs::path(self).parent_path() / "procwardend";
     if (daemon.empty() || !fs::exists(daemon)) {
-        const std::string found = which("procwardend");
+        const std::string found = which_command("procwardend");
         if (!found.empty()) daemon = found;
     }
     return daemon.empty() ? std::string() : daemon.string();
+}
+
+// ProcWarden's IDE panel is layered on graphify: it shows the project's graph
+// and module report next to the memory panel. The library therefore has to be
+// installed before ours, and we say so instead of installing half a system.
+struct GraphifyState {
+    bool library = false;   // the `graphify` command is on PATH
+    bool graph = false;     // this project already has graphify-out/
+    std::string path;       // graphify-out/GRAPH_REPORT.md
+};
+
+GraphifyState graphify_state() {
+    GraphifyState g;
+    g.library = !which_command("graphify").empty();
+    const std::filesystem::path report =
+        std::filesystem::current_path() / "graphify-out" / "GRAPH_REPORT.md";
+    g.path = report.string();
+    g.graph = std::filesystem::exists(report);
+    return g;
+}
+
+int require_graphify() {
+    const GraphifyState g = graphify_state();
+    if (g.library) return 0;
+
+    std::fprintf(stderr,
+                 "%sprocwarden install: graphify must be installed first%s\n"
+                 "  graphify library   %sNOT FOUND%s (`graphify` is not on PATH)\n"
+                 "  graphify-out/      %s\n"
+                 "\n"
+                 "ProcWarden reads graphify's report for the project name and module count\n"
+                 "and links graphify-out/ into the panel, so it will not install itself on a\n"
+                 "machine without it. Fix, then run install again:\n"
+                 "    python3 -m pip install graphify\n"
+                 "    graphify update .          # build this project's graph\n",
+                 theme::bad(), theme::reset(), theme::bad(), theme::reset(),
+                 g.graph ? g.path.c_str() : "missing (no graph for this project yet)");
+    return 1;
 }
 
 }  // namespace
@@ -91,6 +117,9 @@ int cmd_install(const std::vector<std::string>& args, const std::string& self_pa
             return 2;
         }
     }
+
+    // Hard prerequisite: the panel is built on graphify's report.
+    if (const int rc = require_graphify(); rc != 0) return rc;
 
     const std::string daemon = daemon_path(self_path);
     if (daemon.empty()) {
@@ -113,7 +142,7 @@ int cmd_install(const std::vector<std::string>& args, const std::string& self_pa
     // 1. Editors: the panel is installed first so the user can see it.
     nlohmann::json editors;
     for (const char* name : {"code", "cursor"}) {
-        const std::string found = which(name);
+        const std::string found = which_command(name);
         if (!found.empty()) editors[name] = found;
     }
     std::string vsix;
@@ -197,9 +226,12 @@ int cmd_install(const std::vector<std::string>& args, const std::string& self_pa
     }
 
     // 4. Checklist (spec Phase 12).
-    const bool graph_report =
-        fs::exists(fs::current_path() / "graphify-out" / "GRAPH_REPORT.md");
+    const GraphifyState g = graphify_state();
+    const bool graph_report = g.graph;
     std::printf("checklist:\n");
+    std::printf("  [x] graphify library: found on PATH (prerequisite)\n");
+    std::printf("  [%s] project graph: %s\n", graph_report ? "x" : " ",
+                graph_report ? g.path.c_str() : "missing - run `graphify update .`");
     std::printf("  [%s] IDEs found: %s\n", editors.empty() ? " " : "x",
                 editors.empty() ? "none (code/cursor CLI not on PATH)" : editors.dump().c_str());
     if (!have_vsix) {
@@ -248,7 +280,7 @@ int cmd_uninstall(const std::vector<std::string>& args, const std::string& self_
     std::string vsix;
     if (have_extension(fs::path(self_path).parent_path().string(), vsix)) {
         for (const char* name : {"code", "cursor"}) {
-            if (which(name).empty()) continue;
+            if (which_command(name).empty()) continue;
             const std::string cmd = std::string(name) + " --uninstall-extension procwarden.vsix >/dev/null 2>&1";
             std::system(cmd.c_str());
         }

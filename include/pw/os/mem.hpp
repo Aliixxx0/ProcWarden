@@ -14,6 +14,7 @@ struct MemSample {
     uint64_t active = 0;
     uint64_t wired = 0;
     uint64_t compressed = 0;
+    uint64_t cached = 0;         // inactive + purgeable + speculative file pages
     uint64_t swap_used = 0;
     uint64_t swap_total = 0;
     uint32_t pressure_level = 1;  // 1 normal, 2 warning, 4 critical

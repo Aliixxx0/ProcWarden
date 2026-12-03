@@ -6,7 +6,7 @@
 scenario_setup
 
 set_config '{"idle_seconds":5}'
-start_daemon || exit 1
+start_daemon || finish 1
 
 RATES="10 50 100"
 FILES=""
@@ -16,14 +16,14 @@ for rate in $RATES; do
     kill -TERM "$DAEMON_PID" 2>/dev/null
     wait "$DAEMON_PID" 2>/dev/null
     DAEMON_PID=""
-    start_daemon --record "$CSV" || exit 1
+    start_daemon --record "$CSV" || finish 1
 
     # The 100 MB/s run is long enough to exhaust the free pages and show the
     # kernel's own signal (pressure / swap-outs) as ground truth.
     DUR=30
     [ "$rate" -ge 100 ] && DUR=60
     echo "  recording ${rate} MB/s for ${DUR} s..."
-    timeout "$DUR" "$BIN/pw-sim" app --mb 60 --leak-mb "$rate" --leak-after 2 >/dev/null 2>&1
+    with_timeout "$DUR" "$BIN/pw-sim" app --mb 60 --leak-mb "$rate" --leak-after 2 >/dev/null 2>&1
     # The parent is gone; its worker may still be leaking - stop it explicitly.
     pkill -f "pw-sim __worker" 2>/dev/null
     sleep 2
@@ -46,5 +46,5 @@ else
     [ "$REPORT_ROWS" -ge 3 ] && pass "three leak rates reported" || fail "report too short"
 fi
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

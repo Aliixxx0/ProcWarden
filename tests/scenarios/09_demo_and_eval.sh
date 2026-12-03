@@ -6,14 +6,14 @@
 scenario_setup
 
 set_config '{"idle_seconds":5,"history_interval_s":5}'
-start_daemon --record "$WORK/eval.csv" || exit 1
+start_daemon --record "$WORK/eval.csv" || finish 1
 
 run_in_session -- "$BIN/pw-sim" demo --scale 0.12 --fillers 40
 sleep 16
 
 LINE="$(watch_json)"
 SID="$(json_get "$LINE" 'max(s["id"] for s in d["sessions"])' 2>/dev/null)"
-[ -n "$SID" ] || { fail "demo session missing"; exit 1; }
+[ -n "$SID" ] || { fail "demo session missing"; finish 1; }
 BEFORE_GB="$(json_get "$LINE" "[s['gb'] for s in d['sessions'] if s['id']==$SID][0]")"
 PROCS="$(json_field 'd["processes"]')"
 pass "demo tracked: $BEFORE_GB GB in $PROCS processes"
@@ -28,7 +28,7 @@ else
 fi
 echo "$PLAN"
 
-[ -n "$HASH" ] || { fail "no hash"; exit 1; }
+[ -n "$HASH" ] || { fail "no hash"; finish 1; }
 "$BIN/procwarden" cleanup approve "$HASH"
 sleep 12
 
@@ -55,5 +55,5 @@ else
     fail "pw-eval failed: $(cat "$WORK/eval-report.txt")"
 fi
 
-[ -n "$FAILED" ] && exit 1
-exit 0
+[ -n "$FAILED" ] && finish 1
+finish 0

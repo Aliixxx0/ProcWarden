@@ -24,6 +24,12 @@ const char* alerts_name(Alerts a) {
     return "balanced";
 }
 
+ErrorLevel parse_error_level(const std::string& s) {
+    if (s == "quiet") return ErrorLevel::Quiet;
+    if (s == "verbose") return ErrorLevel::Verbose;
+    return ErrorLevel::Normal;
+}
+
 Result<nlohmann::json> read_json_file(const std::string& path) {
     std::ifstream in(path);
     if (!in) return nlohmann::json::object();  // missing file = no overrides
@@ -62,6 +68,15 @@ void set_string(const nlohmann::json& j, const char* key, std::string& v) {
 }
 
 }  // namespace
+
+const char* error_level_name(ErrorLevel e) {
+    switch (e) {
+        case ErrorLevel::Quiet: return "quiet";
+        case ErrorLevel::Verbose: return "verbose";
+        case ErrorLevel::Normal: break;
+    }
+    return "normal";
+}
 
 std::string home_dir() {
     if (const char* h = std::getenv("HOME"); h != nullptr && h[0] != '\0') return h;
@@ -139,6 +154,11 @@ void Config::apply_json(const nlohmann::json& j) {
     }
 
     set_bool(j, "enforce", enforce);
+    set_bool(j, "notify", notify);
+    set_double(j, "ram_gb", ram_capacity_gb);
+    s.clear();
+    set_string(j, "errors", s);
+    if (s == "quiet" || s == "normal" || s == "verbose") errors = parse_error_level(s);
     set_int(j, "sample_interval_ms", sample_interval_ms);
     set_int(j, "grace_ms", grace_ms);
     set_int(j, "poll_ms", poll_ms);
@@ -186,6 +206,10 @@ std::optional<Error> Config::validate() const {
         return Error{EINVAL, "swapout window/hits out of range"};
     if (cleanup_include.empty())
         return Error{EINVAL, "cleanup.include must name at least one item class"};
+    if (ram_capacity_gb != 0.0 && (ram_capacity_gb < 1.0 || ram_capacity_gb > 1024.0))
+        return Error{EINVAL, "ram_gb must be 0 (auto) or between 1 and 1024 GB"};
+    if (max_active_sessions < 1 || max_active_sessions > 64)
+        return Error{EINVAL, "max_active_sessions (agents) must be between 1 and 64"};
     return std::nullopt;
 }
 
@@ -215,6 +239,9 @@ nlohmann::json Config::to_json() const {
     j["cleanup"] = std::move(c);
 
     j["enforce"] = enforce;
+    j["notify"] = notify;
+    j["ram_gb"] = ram_capacity_gb;
+    j["errors"] = error_level_name(errors);
     j["sample_interval_ms"] = sample_interval_ms;
     j["grace_ms"] = grace_ms;
     j["poll_ms"] = poll_ms;
