@@ -117,6 +117,23 @@ Binaries: `procwardend`, `procwarden`, `pw-sim`, `pw-tests`, `pw-eval`
 
 ---
 
+## 4b. Branches
+
+* **`ProcWarden`** — the *default* branch: what PRs target, and the **only**
+  place schedules and `workflow_dispatch` run (GitHub ignores both on other
+  branches — `fullscale.yml`'s weekly trigger is dead until the file lives
+  here). It received `production` in merge `1d99999`.
+* **`production`** — the working branch for the C++ rebuild and its CI work.
+* **`main`** — unused historical branch.
+
+Integrating is a merge, not a rebase: dry-run it first with
+`git merge-tree --write-tree origin/ProcWarden production` (exit 0 = clean,
+1 = conflicts). Last time it was clean because the sides had not touched the
+same files. After merging, verify both branches: `ci.yml` triggers on
+`ProcWarden`, `production` and `main`.
+
+---
+
 ## 5. Traps that already cost someone time
 
 **Language / build**
