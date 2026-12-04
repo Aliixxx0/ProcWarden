@@ -16,22 +16,33 @@ namespace pw {
 int cmd_watch(const std::vector<std::string>& args) {
     bool json = false;
     bool once = false;
+    bool include_procs = true;  // `--no-procs`: drop the ~100 KB of process rows
     int interval = 500;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "--json") {
             json = true;
         } else if (args[i] == "--once") {
             once = true;  // one line (or one frame) and exit - for scripts
+        } else if (args[i] == "--no-procs") {
+            include_procs = false;
         } else if (args[i] == "--interval" && i + 1 < args.size()) {
             interval = std::atoi(args[++i].c_str());
             if (interval < 100) interval = 100;
         } else {
             std::fprintf(stderr,
                          "procwarden watch: unknown option %s\n"
-                         "usage: procwarden watch [--json] [--once] [--interval MS]\n",
+                         "usage: procwarden watch [--json] [--no-procs] [--once] [--interval MS]\n",
                          args[i].c_str());
             return 2;
         }
+    }
+    if (!include_procs && !json) {
+        // The dashboard never printed process rows, so there is nothing to
+        // save - say so instead of silently ignoring the flag.
+        std::fprintf(stderr,
+                     "procwarden watch: --no-procs only makes sense with --json\n"
+                     "  the dashboard does not print process rows; drop --no-procs or add --json\n");
+        return 2;
     }
 
     auto client = Client::connect(true);
@@ -66,7 +77,7 @@ int cmd_watch(const std::vector<std::string>& args) {
         }
         if (json) {
             // The IDE reads this through a pipe: exit cleanly on EPIPE.
-            const std::string line = status_to_json(copy) + "\n";
+            const std::string line = status_to_json(copy, include_procs) + "\n";
             if (std::fwrite(line.data(), 1, line.size(), stdout) != line.size() ||
                 std::fflush(stdout) != 0)
                 break;
