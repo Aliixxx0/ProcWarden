@@ -51,7 +51,7 @@ The current release is **v0.2.0**.
 cmake --preset release          # or: debug, ubsan, tsan
 cmake --build --preset release
 ./build/release/bin/pw-tests    # unit tests (doctest), incl. tests/unit/lab_check.cpp
-bash tests/scenarios/run_all.sh # scenario tests (24 scripts, ~8 min)
+bash tests/scenarios/run_all.sh # scenario tests (26 scripts, ~8 min)
 ```
 
 Binaries land in `build/<preset>/bin/`:
@@ -280,30 +280,32 @@ Full contract: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
   `msg_qbytes` and `shmmax`). 97 test cases / 528 assertions on the `production`
   branch, more once the default branch's extra growth/additional tests are
   merged in.
-* `tests/scenarios/*.sh` — 24 end-to-end scripts: terminal close (SIGHUP),
+* `tests/scenarios/*.sh` — 26 end-to-end scripts: terminal close (SIGHUP),
   launcher `SIGKILL` → `OWNER_LOST`, daemon restart, `setsid` escape, pid reuse,
   unmanaged/identity guard, admission queue + timeouts, observe vs. enforce,
   stale-hash cleanup rejection, launcher signals (exec failure, group stop), the
   scaled demo, the leak-rate evaluation, the escape-share metric
   (`--escape-count`), the lean `watch --json --no-procs` payload, disk cleanup
-  (stray Biome + caches), session discovery/adoption, and first-run setup
-  (every session vs specific agents + graphify auto-install/update).
+  (stray Biome + caches), session discovery/adoption, first-run setup
+  (every session vs specific agents + graphify auto-install/update), the
+  auto-wrap end-to-end (a fake agent launched through the wrapper is tracked by
+  the daemon), and the opt-in `brew install` smoke (`PW_TEST_BREW_INSTALL=1`).
 * `tests/scenarios/fullscale_demo.sh` — **opt-in, run by hand** (it takes the
   machine for a minute and it thrashes): the brief's `pw-sim demo --scale 1.0`,
   13.4 GB of dirty pages held for 40 s while the kernel's free / active /
   inactive / compressor buckets are traced. `PW_FULLSCALE_SCALE=1.2` pushes past
-  physical RAM; `docs/EVALUATION.md` has the measured numbers. The scheduled
+  physical RAM; the private evaluation notes have the measured numbers. The scheduled
   `.github/workflows/fullscale.yml` runs it weekly (or from the Actions tab,
   since schedules only fire from the default branch) at
   `PW_FULLSCALE_SCALE=0.4`, because CI runners have 7 GB — use `1.0` on a
   16 GB Mac.
-* `procwardend --record eval.csv` + `pw-eval --rates 10,50,100` produce
-  [`docs/EVALUATION.md`](docs/EVALUATION.md) — false/missed triggers of the
+* `procwardend --record eval.csv` + `pw-eval --rates 10,50,100` produce the
+  evaluation notes (private, not in this repo) — false/missed triggers of the
   percentage rule and the combined rule against kernel ground truth, plus
   overshoot per leak rate and the escape share.
 
 Differences between this brief and what macOS actually does are recorded in
-[`docs/DEVIATIONS.md`](docs/DEVIATIONS.md); the phase-by-phase brief is
+the deviations notes (private, not in this repo); the phase-by-phase brief is
 [`docs/PROCWARDEN_CPP_PHASES.md`](docs/PROCWARDEN_CPP_PHASES.md); the machine
 contracts are [`docs/PROTOCOL.md`](docs/PROTOCOL.md); and the hand-off state
 every teammate should read first is [`docs/CONTEXT.md`](docs/CONTEXT.md). The

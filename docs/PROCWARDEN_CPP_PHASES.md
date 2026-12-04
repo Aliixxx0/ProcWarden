@@ -79,7 +79,7 @@ src/daemon/     main.cpp monitor.cpp command_server.cpp enforcer.cpp cleaner.cpp
 src/cli/        main.cpp install.cpp init.cpp run.cpp watch.cpp ctl.cpp cleanup.cpp top.cpp
 src/sim/        pw_sim.cpp
 tests/unit/     *.cpp      tests/scenarios/*.sh
-docs/           PROTOCOL.md  DEVIATIONS.md  EVALUATION.md
+docs/           PROTOCOL.md  (deviations + evaluation are private/encrypted)
 ```
 
 ---
@@ -288,7 +288,7 @@ renice(S,n): setpriority(PRIO_PGRP, pgid, n) + PRIO_PROCESS for escapees
 ## Phase 13: Scenarios, evaluation, demo
 
 - `tests/scenarios/`: terminal close (SIGHUP), launcher SIGKILL, daemon restart, `setsid` escape, pid reuse, queue + timeout, observe vs. enforce, cleanup approval with a stale-hash rejection, the full `pw-sim demo` script that reproduces the video storyline.
-- `procwardend --record eval.csv` logs every sample. `tools/eval.cpp` reports false and missed triggers of (a) the percentage rule and (b) the combined rule against kernel pressure / swap-out ground truth, overshoot for leak rates of 10/50/100 MB/s, and the share of escapes caught → `docs/EVALUATION.md`.
+- `procwardend --record eval.csv` logs every sample. `tools/eval.cpp` reports false and missed triggers of (a) the percentage rule and (b) the combined rule against kernel pressure / swap-out ground truth, overshoot for leak rates of 10/50/100 MB/s, and the share of escapes caught → the private evaluation notes.
 - Final README: install, the privacy note ("everything stays on your Mac; no account"), the local vs. shared `.procwarden`, and how it relates to `graphify-out/`.
 
 ---
@@ -297,7 +297,7 @@ renice(S,n): setpriority(PRIO_PGRP, pgid, n) + PRIO_PROCESS for escapees
 
 - Before each phase, give a 5–10 line plan: files, the lab mechanism carrying the logic, and the tests. Then implement.
 - Write complete files for new code and minimal diffs for changes. No `TODO` stubs in delivered phases.
-- If macOS behaves differently from this brief (an API, a limit, a cache path), **stop**, explain, propose the smallest change, and record it in `docs/DEVIATIONS.md`.
+- If macOS behaves differently from this brief (an API, a limit, a cache path), **stop**, explain, propose the smallest change, and record it in the private deviations notes.
 - Explain each OS concept in 2–3 sentences the first time you use it. The team must be able to defend every line in the lab demo.
 - Commit message format: `phase N: <summary>`.
 

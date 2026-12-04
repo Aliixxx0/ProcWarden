@@ -2,7 +2,7 @@
 #   * `pw-tests` is the fast gate (70 cases); the scenario suite needs a whole
 #     machine for ~7 minutes and runs here too, in full.
 #   * The sanitizer runtimes are broken on some macOS/toolchain pairs
-#     (docs/DEVIATIONS.md DEV-002), so `ubsan` is the sanitizer job, not ASan.
+#     (DEV-002, private deviations notes), so `ubsan` is the sanitizer job, not ASan.
 # Failures are re-emitted as ::error:: annotations, so a red run is readable
 # from the public check-runs API without signing in.
 

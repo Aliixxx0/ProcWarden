@@ -36,7 +36,7 @@ The daemon reads with `msgrcv(q, &m, SZ, -2, 0)`: a negative `msgtyp` returns
 the lowest type first, so URGENT (KILL, CANCEL, APPROVE_CLEANUP) is served
 before NORMAL requests. **macOS implements the negative `msgtyp` as an upper
 bound in FIFO order**, so `MsgQueue::recv()` probes types `1..|msgtyp|`
-non-blocking first; see `docs/DEVIATIONS.md` DEV-001. Replies use
+non-blocking first; see DEV-001 (private deviations notes). Replies use
 `mtype = client_pid`.
 
 ## 2. Shared-memory status table (Lab 6)
@@ -148,7 +148,7 @@ explanation of what each one changes.
 
 ## 5. Recording (`procwardend --record file.csv`)
 
-One row per 1 s sample, used by `pw-eval` (`docs/EVALUATION.md`):
+One row per 1 s sample, used by `pw-eval` (private evaluation notes):
 
 ```
 t,used_gb,total_gb,swap_gb,normal_high_gb,pressure,swapout,band,actions,escaped,members
