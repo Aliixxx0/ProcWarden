@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "pw/config.hpp"
+#include "pw/core/discovery.hpp"
+#include "pw/core/snapshot.hpp"
 #include "pw/ipc/protocol.hpp"
 #include "pw/ipc/status_table.hpp"
 #include "pw/ipc/stream.hpp"
@@ -55,6 +57,12 @@ int cmd_history(const std::vector<std::string>& args);
 int cmd_watch(const std::vector<std::string>& args);
 int cmd_status(const std::vector<std::string>& args);
 int cmd_ctl(const std::vector<std::string>& args);
+// Phase 6 session discovery (src/cli/cmd_discover.cpp): read-only listing of
+// the .procwarden/sessions.json watch list.
+int cmd_discover(const std::vector<std::string>& args);
+// Discovery helpers shared by `discover` and `ctl adopt --id`.
+Result<std::vector<SessionRule>> load_watch_rules(const std::string& project_dir);
+ScanProc scan_proc_of(const ProcInfo& p, bool need_cwd, bool need_argv);
 int cmd_cleanup(const std::vector<std::string>& args);
 int cmd_top(const std::vector<std::string>& args);
 int cmd_install(const std::vector<std::string>& args, const std::string& self_path);

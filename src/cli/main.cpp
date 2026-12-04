@@ -64,8 +64,7 @@ void usage() {
         "                                LaunchAgent + editor panel + init\n"
         "  uninstall [--purge]          reverse install\n"
         "\n"
-        "  settings [--json]            show every setting and what it does\n"
-        "  set ram <size|auto>          capacity for percentages/bands (e.g. 16G, auto)\n"
+        "  settings [--json]            show every setting and what it does\n"        "  set ram <size|auto>          capacity for percentages/bands (e.g. 16G, auto)\n"
         "  set agents <1-64>            how many sessions run at the same time\n"
         "  set errors <quiet|normal|verbose>   how much gets logged\n"
         "  set policy <observe|enforce> observe = it only logs what it would do (default)\n"
@@ -77,13 +76,18 @@ void usage() {
         "  watch [--json] [--no-procs] [--interval MS]  live dashboard from the daemon\n"
         "                                --json --no-procs = lean lines, no process rows\n"
         "  status [--json]                  one-line status (works without daemon)\n"
+        "  discover [--project DIR]         list sessions.json candidates (read-only)\n"
         "  top                              ncurses process view\n"
         "\n"
         "  ctl kill <session|pid> --confirm   terminate a session\n"
         "  ctl pause|resume <session|pid>     SIGSTOP / SIGCONT\n"
         "  ctl renice <session|pid> --nice N\n"
         "  ctl budget <session|pid> --mb N   set a soft budget\n"
+        "  ctl adopt --id s-… --pid N [--path DIR]\n"
+        "                                adopt a session listed by discover\n"
         "  ctl adopt --tool T --project P --path DIR --pgid N\n"
+        "                                adopt by hand (consent-only path)\n"
+        "  ctl discover [--project DIR]  list sessions.json candidates (read-only)\n"
         "\n"
         "  cleanup plan [--ram-only|--disk-only]\n"
         "  cleanup apply <plan-hash>\n");
@@ -111,6 +115,7 @@ int main(int argc, char** argv) {
     if (command == "doctor") return pw::cmd_doctor(rest);
     if (command == "history") return pw::cmd_history(rest);
     if (command == "watch") return pw::cmd_watch(rest);
+    if (command == "discover") return pw::cmd_discover(rest);
     if (command == "status") return pw::cmd_status(rest);
     if (command == "ctl") return pw::cmd_ctl(rest);
     if (command == "cleanup") return pw::cmd_cleanup(rest);
