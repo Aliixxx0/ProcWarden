@@ -91,7 +91,7 @@ of these exist. Measured on this machine:
 | npm | `~/.npm/_cacache` | **3.9 GB** |
 | bun | `~/.bun/install/cache` | **11 GB** |
 | pnpm | `~/Library/pnpm/store` | not present |
-| Biome | `~/Library/Caches/com.biomejs.biome` | not present |
+| Biome | `~/Library/Caches/dev.biomejs.biome` | present (the live server's `--log-path`, `biome-logs/`) |
 
 The planner records the *measured* size of each path and the cleaner uses the
 tool's own command when present (`npm cache clean --force`,
@@ -297,3 +297,55 @@ regex, missing id, malformed file, sampler hints) and
 the candidate; the unmatched pid is not listed, not adopted and survives;
 unknown id and non-matching pid refused; adopt → members tracked and
 `Session.name == s-…`; a second adopt of the same group refused).
+
+---
+
+## DEV-010 — copied macOS platform binaries die at exec (synthetic test processes)
+
+**Spec (§Phase 13):** scenario tests need to stand in for a process the tests
+must recognise (`biome`, for the stray-process item).
+
+**Observed** (macOS 26.5.2, arm64): a *copied* platform binary cannot be used
+as a fixture -
+
+```
+cp /bin/sleep /tmp/s && /tmp/s 0.1     -> exit 137 (killed: 9)
+/bin/sleep 0.1                         -> fine
+codesign --verify /tmp/s               -> passes, "Platform identifier=27"
+```
+
+Apple platform binaries appear sealed to the system partition, so the copy
+gets SIGKILLed at `execve`. A shell script named `biome` is not a substitute
+either: `proc_pidpath` / `pbi_comm` report the *interpreter* (`/bin/sh`), not
+the script name, so the detector never sees the name it must match.
+
+**Fix (smallest possible):** build the fixture instead of copying one —
+`cc -o <tmp>/biome stray.c`, which both execs and carries the name.
+`tests/scenarios/22_cleanup_disk.sh` does exactly that.
+
+**Test:** `22_cleanup_disk.sh` runs its synthetic `biome` end-to-end (plan →
+approve → reported) and never touches a real one.
+
+---
+
+## DEV-011 — `remove_tree_safe` refused every delete when `$HOME` sits under a symlinked prefix (Phase 11)
+
+**Spec (§1.2 rule 9):** raw deletion is allowed only for paths inside `$HOME`,
+after `realpath`, without crossing symlinks.
+
+**Observed:** the candidate path was resolved with `realpath()` but `$HOME` was
+not. On this Mac `$HOME` for the scenario scripts is under `$TMPDIR` =
+`/var/folders/…`, and `/var` is a symlink to `/private/var`, so the prefix test
+never matched: **every** cache deletion reported `failed` with 0 bytes.
+
+```
+repro (pre-fix build): bash tests/scenarios/22_cleanup_disk.sh
+        -> cache item deleted nothing; "disk freed" reported 0
+```
+
+**Fix (smallest possible):** `realpath()` `$HOME` as well and compare
+resolved-to-resolved, still rejecting anything that escapes it
+(`src/daemon/cleaner.cpp`).
+
+**Test:** scenario 22's cache directory is actually removed and the log shows
+`≈ … GB disk freed`.

@@ -45,8 +45,8 @@ Current state of those gates (as of the last commit):
 | Gate | Result |
 |---|---|
 | presets `debug` / `ubsan` / `tsan` / `release` | all build clean with `-Wall -Wextra -Wpedantic -Werror` |
-| `pw-tests` | **70 cases / 380 assertions, all pass** (release and ubsan) |
-| `tests/scenarios/run_all.sh` | **19 scripts** (see §5 for how to add one) |
+| `pw-tests` | **89 cases / 493 assertions, all pass** (release and ubsan) |
+| `tests/scenarios/run_all.sh` | **23 scripts** (see §5 for how to add one) |
 | `fullscale_demo.sh` | opt-in, see §6 |
 
 CI (`.github/workflows/`): `ci.yml` builds both presets and runs unit tests +
@@ -89,6 +89,7 @@ keep it honest.
 | 9 | decision engine (40/20/10 bands, hysteresis, budget, observe default) | done, tested |
 | 10 | enforcer (TERM→CONT→grace→KILL, renice, EPERM log, ≈freed estimate) | done, tested |
 | 11 | cleanup planner + approval by hash + re-plan on approve | done, scenarios 08/09 |
+| 11b | stray Biome detection (pure: exact `biome` basename + `__run_server`/`lsp-proxy`, never `/System` or `/usr`) as an **approved** RAM item; disk-freed measured per item and in total; default cache fixed to `dev.biomejs.biome`; `remove_tree_safe` realpath fix | done, scenario 22 |
 | 12 | publisher, `watch --json`, `top`, `ctl`, `install`/`uninstall` | done, scenarios 07/12 |
 | 12b | two terminal looks (`src/cli/theme.hpp`): settings = cyan/yellow, live = band-coloured with RAM **percent + bar + number + 120 s chart**, swap and cache; `--color=always\|never\|auto` + `NO_COLOR` | done, scenario 18 |
 | 12c | `top` keys: arrows, `p`/`r`, `x` (asks), `X` (force), `q`/`Q`, `Esc Esc` → "Are you sure?" | done, pty-tested |
@@ -189,6 +190,11 @@ same files. After merging, verify both branches: `ci.yml` triggers on
 * **Guard graphify-only assertions with `have_graphify` / `skip`.** Runners do
   not have graphify, and `install`/`doctor` correctly refuse without it - so
   assert that they refuse, rather than that they succeed.
+* **Never `pgrep -f` a pattern you were told not to touch.** `-f` matches the
+  *whole command line of any process*, including your own editor's live
+  `biome __run_server`: an agent probing fixtures that way TERMed the real
+  server (it respawned later as a new pid, but the point stands). Track only
+  pids you created (`$!`), and build fixtures you own - see DEV-010.
 * `watch --json` **never ends** — always bound it: `with_timeout 3 … watch --json`.
   The dashboard (`watch` without `--json`) exits on EPIPE like the JSON stream.
 * Orphaned `pw-sim` workers survive a killed launcher; scenarios clean up in
@@ -258,6 +264,16 @@ Nothing here is a stub in delivered code — these are decisions to revisit:
 * **`scale 1.2` full-scale run** — offered, not attempted, because past
   physical RAM the jetsam kill list could reach the agent session itself.
 * Old Word reports in `docs/` describe the C11 prototype; leave them alone.
+* **Stray-process cleanup is gated on a manifest**: stray Biome items are
+  planned only when a `cleanup-rules.json` exists (home or project) *and*
+  `cleanup.include` lists `biome` - that is the brief's own manifest rule, and
+  the reason `08_cleanup_approval.sh` can never approve a plan containing your
+  editor's LSPs. On a machine where Biome is actually running, `22_cleanup_disk.sh`
+  reports its RAM-approve branch as `skip` for the same reason (its disk branch
+  always runs); on a CI runner with no Biome, the whole scenario runs.
+* **No RAM total is reported for disk-only plans** (nothing was stopped, so
+  there is nothing honest to report), and `watch.package_caches` is not wired
+  to the stray-process item yet.
 * **`set` covers every key a user would reach for** (`ram`, `agents`, `errors`,
   `policy`, `alerts`, `range`, `idle`, `cleanup`, `notify`, `sample`, `growth`,
   `grace`, `budget-cap`, `band-worse`, `band-better`, `ratio`, `ratio-hold`,
