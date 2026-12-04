@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ProcWarden VERSION 0.1.0 LANGUAGES CXX)
+project(ProcWarden VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,6 +49,8 @@ if(CLI_SOURCES)
   add_executable(procwarden ${CLI_SOURCES})
   target_include_directories(procwarden PRIVATE ${CURSES_INCLUDE_DIRS})
   target_link_libraries(procwarden PRIVATE pw_core ${CURSES_LIBRARIES})
+  # Single source of truth for the version (bump CMakeLists VERSION above).
+  target_compile_definitions(procwarden PRIVATE "PW_VERSION=\"${PROJECT_VERSION}\"")
 endif()
 
 file(GLOB SIM_SOURCES CONFIGURE_DEPENDS src/sim/*.cpp)

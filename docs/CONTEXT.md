@@ -45,8 +45,8 @@ Current state of those gates (as of the last commit):
 | Gate | Result |
 |---|---|
 | presets `debug` / `ubsan` / `tsan` / `release` | all build clean with `-Wall -Wextra -Wpedantic -Werror` |
-| `pw-tests` | **89 cases / 493 assertions, all pass** (release and ubsan) |
-| `tests/scenarios/run_all.sh` | **23 scripts** (see §5 for how to add one) |
+| `pw-tests` | **97 cases / 528 assertions, all pass** (release and ubsan) |
+| `tests/scenarios/run_all.sh` | **24 scripts** (see §5 for how to add one) |
 | `fullscale_demo.sh` | opt-in, see §6 |
 
 CI (`.github/workflows/`): `ci.yml` builds both presets and runs unit tests +
@@ -93,7 +93,8 @@ keep it honest.
 | 12 | publisher, `watch --json`, `top`, `ctl`, `install`/`uninstall` | done, scenarios 07/12 |
 | 12b | two terminal looks (`src/cli/theme.hpp`): settings = cyan/yellow, live = band-coloured with RAM **percent + bar + number + 120 s chart**, swap and cache; `--color=always\|never\|auto` + `NO_COLOR` | done, scenario 18 |
 | 12c | `top` keys: arrows, `p`/`r`, `x` (asks), `X` (force), `q`/`Q`, `Esc Esc` → "Are you sure?" | done, pty-tested |
-| 12d | `install` refuses until **graphify** is installed, then reports it in the checklist | done, scenario 18 |
+| 12d | `install` **auto-installs graphify if missing, updates it in place (`pip --upgrade`) if present**; `--skip-graphify` restores the old "require but never touch" refusal | done, scenario 24 |
+| 12f | first-run `setup --mode every\|specific` (called by `install` when interactive): `every` auto-wraps `claude`/`codex`/`opencode` through `procwarden run` via `~/.procwarden/wrap.sh` + shell rc; `specific` prints/`--write`s instruction blocks into `CLAUDE.md`/`AGENTS.md` with a Windows/WSL note (macOS tool) | done, scenario 24 |
 | 12e | `watch --json --no-procs` for the IDE: `procs` stays but empty, 49.7 KB → 1.5 KB per line (documented in PROTOCOL §3) | done, scenario 21 |
 | 13 | scenarios, `procwardend --record`, `pw-eval` (false/missed triggers, overshoot **and** the escape share: 5/5, 100 %), docs | done, this file |
 

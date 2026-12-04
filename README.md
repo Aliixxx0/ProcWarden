@@ -37,7 +37,7 @@ Binaries land in `build/<preset>/bin/`:
 | Binary | Role |
 |---|---|
 | `procwardend` | daemon: sampling, membership, baselines, decisions, enforcement, cleanup |
-| `procwarden` | CLI: `install`, `init`, `run`, `watch`, `status`, `top`, `ctl`, `discover`, `cleanup`, `set`, `settings`, `doctor`, `history`, `uninstall` |
+| `procwarden` | CLI: `install`, `init`, `run`, `watch`, `status`, `top`, `ctl`, `discover`, `cleanup`, `set`, `settings`, `doctor`, `history`, `setup`, `uninstall` |
 | `pw-sim` | workload simulator (app / agent / devserver / watcher / demo; `--escape-count N`) |
 | `pw-tests` | unit tests |
 | `pw-eval` | evaluation report over `procwardend --record` output |
@@ -47,9 +47,17 @@ Binaries land in `build/<preset>/bin/`:
 ## Quick start
 
 ```sh
-# 1. daemon as a launchd user agent + editor panel + .procwarden/ in this project
+# 1. daemon as a launchd user agent + editor panel + .procwarden/ in this project.
+#    install auto-installs graphify (or updates it in place), then asks whether
+#    to run on every session or only specific agents.
 ./build/release/bin/procwarden install
 ./build/release/bin/procwarden init --storage local
+
+# 1b. (the same first-run choice, re-runnable any time)
+./build/release/bin/procwarden setup --mode every       # auto-wrap agent commands
+./build/release/bin/procwarden setup --mode specific    # instructions to paste into
+                                                        #   each agent's config (Claude
+                                                        #   Code, Codex, OpenCode)
 
 # 2. run a coding session through the launcher (only tracked work is acted on)
 ./build/release/bin/procwarden run --phase Test -- npm test
@@ -151,9 +159,31 @@ for live data:
 | `Q` | force-quit, skips a pending confirmation (shortcut) |
 | `Esc` `Esc` | quit, but asks **"Are you sure?"** first |
 
-`install` refuses to run until **graphify is installed** (the panel reads
-`graphify-out/GRAPH_REPORT.md` for the project name and module count), and
-prints the two commands that fix it.
+## First run: every session vs specific agents
+
+`install` finishes by asking how you want sessions tracked (the same question
+lives in `procwarden setup`, which you can re-run any time):
+
+* **`setup --mode every`** — writes `~/.procwarden/wrap.sh` and sources it from
+  `~/.zshrc` and `~/.bashrc`. From then on, `claude`, `codex` and `opencode`
+  launches run through `procwarden run` automatically, so every session is
+  tracked with no extra typing.
+* **`setup --mode specific --agents claude,codex`** — prints an instruction
+  block to paste into each agent's config (`CLAUDE.md` for Claude Code,
+  `AGENTS.md` for Codex/OpenCode) telling the model to wrap its commands with
+  `procwarden run -- …`. `--write` writes it into the project files for you.
+
+`--agents a,b,c` picks the agents for either mode. The generated instructions
+include an honest platform note: ProcWarden is a macOS tool (launchd, libproc,
+System V IPC), so on Windows run the agent in WSL and SSH to the Mac — there is
+no native Windows build.
+
+`install` handles **graphify** for you: it installs the library when it is
+missing and updates it in place (`pip install --upgrade`) when it is already
+there — never reinstalling over a working copy. `--skip-graphify` restores the
+old "require but never touch" behaviour (it refuses, printing the fix commands).
+The panel reads `graphify-out/GRAPH_REPORT.md` for the project name and module
+count.
 
 **Disk cleanup** clears two things, both gated and reported with the space they
 freed: stray Biome daemons (exactly `/opt/homebrew/bin/biome` running as a
@@ -225,16 +255,17 @@ Full contract: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
   `tests/unit/lab_check.cpp` (one case per lab mechanism: Lab 3
   `fork`/`execvp`/`waitpid` decoding and exec-failure detection through a pipe,
   Lab 4 threads, Lab 5 pipes/signals, Lab 6 queues/shm plus the measured
-  `msg_qbytes` and `shmmax`). 89 test cases / 493 assertions on the `production`
-  branch, 103 / 549 once the default branch's extra growth/additional tests are
+  `msg_qbytes` and `shmmax`). 97 test cases / 528 assertions on the `production`
+  branch, more once the default branch's extra growth/additional tests are
   merged in.
-* `tests/scenarios/*.sh` — 23 end-to-end scripts: terminal close (SIGHUP),
+* `tests/scenarios/*.sh` — 24 end-to-end scripts: terminal close (SIGHUP),
   launcher `SIGKILL` → `OWNER_LOST`, daemon restart, `setsid` escape, pid reuse,
   unmanaged/identity guard, admission queue + timeouts, observe vs. enforce,
   stale-hash cleanup rejection, launcher signals (exec failure, group stop), the
   scaled demo, the leak-rate evaluation, the escape-share metric
   (`--escape-count`), the lean `watch --json --no-procs` payload, disk cleanup
-  (stray Biome + caches), and session discovery/adoption.
+  (stray Biome + caches), session discovery/adoption, and first-run setup
+  (every session vs specific agents + graphify auto-install/update).
 * `tests/scenarios/fullscale_demo.sh` — **opt-in, run by hand** (it takes the
   machine for a minute and it thrashes): the brief's `pw-sim demo --scale 1.0`,
   13.4 GB of dirty pages held for 40 s while the kernel's free / active /
