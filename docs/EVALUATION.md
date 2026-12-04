@@ -31,8 +31,9 @@ t,used_gb,total_gb,swap_gb,normal_high_gb,pressure,swapout,band,actions,escaped,
 | overshoot | `max(0, peak(used) − normal_high)` — how far the run pushed the machine above the learned/manual normal range |
 | escapes | the daemon's `escaped` count (a `setsid` member); with a `<file>.escapes` sidecar holding the number the scenario actually spawned, `pw-eval` prints the caught share |
 
-Reproduce with `bash tests/scenarios/10_evaluation.sh` (the three leak rates)
-and `bash tests/scenarios/04_setsid_escape.sh` (the escape case).
+Reproduce with `bash tests/scenarios/10_evaluation.sh` (the three leak rates),
+`bash tests/scenarios/04_setsid_escape.sh` (the single escape) and
+`bash tests/scenarios/20_escape_share.sh` (the escape share below).
 
 ## Environment
 
@@ -75,11 +76,40 @@ combined rule: 126 samples, 0 ground-truth triggers, 0 fires, 0 false, 0 missed
    positives** and, with no events present, could not miss anything either.
    Recall is only meaningful on a recording that contains at least one stress
    sample; `pw-eval` says so explicitly instead of printing a fake 100 %.
-4. **Escapes.** `04_setsid_escape.sh` reports the daemon catching the
-   `setsid()` worker: 1 escaped process tracked, still a member of the session,
-   and running in its own process group (`pgid == pid`, so `kill(-pgid)` would
-   have missed it). Writing `<file>.escapes` next to a recording turns the same
-   escape count into a percentage in this report.
+4. **Escapes: 5/5 caught, share 100 %.** `20_escape_share.sh` starts the daemon
+   with `--record`, runs `procwarden run -- pw-sim agent --phase Build --mb 60
+   --escape-count 5` (five workers, each fork + `setsid()`, each still
+   reporting through the pipe), and polls `watch --json` until the status table
+   reports `escaped == 5` — which it does. It then writes the truth sidecar
+   `<recording>.escapes` (`5`) next to the CSV and runs `pw-eval`, whose
+   escapes column prints:
+
+   ```
+   rio.N4p65K/escape-share.csv       -        9  12.81G  +0.06G   +3.81G       9         0( 0.0%)/  8(88.9%)         0( 0.0%)/  5(55.6%)    100%
+   ```
+
+   (the file name is the throw-away recording, truncated to its last 27
+   characters; the stress and false/missed columns belong to the metrics 1 and
+   2 rules — this run was taken while three other builds ran concurrently on
+   this machine, so they are not zero and are not what this run measures).
+
+   The same run also shows the escapee is still a *member* of the session and
+   runs in its own process group (`pgid == pid`, so `kill(-pgid)` would have
+   missed it — only the per-pid signal path reaches it); `04_setsid_escape.sh`
+   re-checks that for the single-escapee (`--escape`, N = 1) case, which is the
+   default and is unchanged.
+
+   **Honest caveats.** (a) This is one run with five escapees on an otherwise
+   normal session: the share is exact for that run (5 caught of 5 spawned),
+   not a statistical rate — with N = 5 a single miss would already print 80 %,
+   so do not read 100 % as a population estimate over many escapes. (b) The
+   share is `max(escaped column) / truth`, capped at 100 %: it is a *concurrent
+   count* comparison, so it proves the daemon had all five escapees flagged at
+   the same time, not that it tracked each pid's identity separately — pid
+   identity (`(pid, start time)`) is covered by scenario `05_pid_reuse.sh`.
+   (c) The truth file is written by the scenario from what it asked `pw-sim`
+   to spawn, so a run where the simulator failed to fork all five would show
+   up as an under-count, not be hidden.
 
 ### A note on demo scale
 

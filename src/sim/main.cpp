@@ -7,6 +7,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -224,7 +225,7 @@ struct Options {
     int fillers = -1;
     int leak_mb = 1;
     int leak_after_s = 0;
-    bool escape = false;
+    int escape_count = 0;  // workers that call setsid() (0 = none, --escape = 1)
     bool linger = true;
     int port = -1;
     std::string phase;
@@ -240,6 +241,9 @@ void usage() {
         "  pw-sim devserver [--port N] [--mb N] ...\n"
         "  pw-sim watcher [--mb N] ...\n"
         "  pw-sim demo [--scale F] [--fillers N] [--leak-after S] [--exit]\n"
+        "\n"
+        "  --escape           one worker calls setsid() and escapes the group\n"
+        "  --escape-count N   N workers do it (implies --escape; N = 0 disables)\n"
         "\n"
         "SIGUSR1 starts the leak, SIGTERM makes the whole tree join.\n");
 }
@@ -283,7 +287,15 @@ bool parse(const std::vector<std::string>& args, Options& opts) {
             if (v == nullptr) return false;
             opts.phase = v;
         } else if (arg == "--escape") {
-            opts.escape = true;
+            if (opts.escape_count < 1) opts.escape_count = 1;
+        } else if (arg == "--escape-count") {
+            const char* v = next("--escape-count");
+            if (v == nullptr) return false;
+            opts.escape_count = std::atoi(v);
+            if (opts.escape_count < 0) {
+                std::fprintf(stderr, "pw-sim: --escape-count must be >= 0\n");
+                return false;
+            }
         } else if (arg == "--exit") {
             opts.linger = false;
         } else if (arg == "--threads") {
@@ -344,7 +356,18 @@ std::vector<WorkerSpec> build_specs(const Options& opts) {
         for (int i = 0; i < fillers; ++i) add(1, "", -1);
     }
 
-    if (opts.escape && !specs.empty()) specs.front().escape = true;
+    // --escape marks the first worker; --escape-count N marks N of them. The
+    // single-worker profiles (app/agent/devserver/watcher) build one spec, so
+    // the front spec is replicated until there is one per escapee: every
+    // escapee must be a real worker - fork + setsid, still reporting through
+    // the same pipe - never a bare setsid()'d child.
+    if (opts.escape_count > 0 && !specs.empty()) {
+        const WorkerSpec front = specs.front();  // copy: push_back may reallocate
+        while (static_cast<int>(specs.size()) < opts.escape_count)
+            specs.push_back(front);
+        const int n = std::min(opts.escape_count, static_cast<int>(specs.size()));
+        for (int i = 0; i < n; ++i) specs[static_cast<std::size_t>(i)].escape = true;
+    }
     return specs;
 }
 
