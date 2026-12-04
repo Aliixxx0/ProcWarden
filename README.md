@@ -29,7 +29,7 @@ signals and pipes, and System V message queues and shared memory. `std::thread`,
 cmake --preset release          # or: debug, ubsan, tsan
 cmake --build --preset release
 ./build/release/bin/pw-tests    # unit tests (doctest), incl. tests/unit/lab_check.cpp
-bash tests/scenarios/run_all.sh # scenario tests (19 scripts, ~7 min)
+bash tests/scenarios/run_all.sh # scenario tests (23 scripts, ~8 min)
 ```
 
 Binaries land in `build/<preset>/bin/`:
@@ -37,8 +37,8 @@ Binaries land in `build/<preset>/bin/`:
 | Binary | Role |
 |---|---|
 | `procwardend` | daemon: sampling, membership, baselines, decisions, enforcement, cleanup |
-| `procwarden` | CLI: `install`, `init`, `run`, `watch`, `status`, `ctl`, `cleanup`, `top` |
-| `pw-sim` | workload simulator (app / agent / devserver / watcher / demo) |
+| `procwarden` | CLI: `install`, `init`, `run`, `watch`, `status`, `top`, `ctl`, `discover`, `cleanup`, `set`, `settings`, `doctor`, `history`, `uninstall` |
+| `pw-sim` | workload simulator (app / agent / devserver / watcher / demo; `--escape-count N`) |
 | `pw-tests` | unit tests |
 | `pw-eval` | evaluation report over `procwardend --record` output |
 
@@ -62,7 +62,8 @@ Binaries land in `build/<preset>/bin/`:
 
 # 4. clean up - plan first, approve with the plan hash
 ./build/release/bin/procwarden cleanup plan --ram-only
-./build/release/bin/procwarden cleanup approve <hash>       # (alias: apply)
+./build/release/bin/procwarden cleanup plan --disk-only      # stray Biome servers + caches
+./build/release/bin/procwarden cleanup approve <hash>        # (alias: apply)
 
 # 5. manual control
 ./build/release/bin/procwarden ctl pause 3
@@ -70,6 +71,10 @@ Binaries land in `build/<preset>/bin/`:
 ./build/release/bin/procwarden ctl kill 3 --confirm
 ./build/release/bin/procwarden ctl renice 3 --nice 10
 ./build/release/bin/procwarden uninstall       # reverses install
+
+# 6. adopt a session that was already running (consent-only, two steps)
+./build/release/bin/procwarden discover                 # list candidates, read-only
+./build/release/bin/procwarden ctl adopt --id s-… --pid N --path DIR
 ```
 
 Useful `run` options: `--session NAME`, `--budget 2G`,
@@ -150,6 +155,13 @@ for live data:
 `graphify-out/GRAPH_REPORT.md` for the project name and module count), and
 prints the two commands that fix it.
 
+**Disk cleanup** clears two things, both gated and reported with the space they
+freed: stray Biome daemons (exactly `/opt/homebrew/bin/biome` running as a
+`__run_server` or `lsp-proxy`, never anything under `/System` or `/usr` — your
+real editor LSPs are safe) and package caches inside `$HOME`. Stray-Biome
+cleanup only appears when `cleanup.include` lists `biome` in
+`.procwarden/cleanup-rules.json`.
+
 ---
 
 ## `.procwarden/` — local or shared
@@ -213,12 +225,16 @@ Full contract: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
   `tests/unit/lab_check.cpp` (one case per lab mechanism: Lab 3
   `fork`/`execvp`/`waitpid` decoding and exec-failure detection through a pipe,
   Lab 4 threads, Lab 5 pipes/signals, Lab 6 queues/shm plus the measured
-  `msg_qbytes` and `shmmax`).
-* `tests/scenarios/*.sh` — end-to-end scripts: terminal close (SIGHUP), launcher
-  `SIGKILL` → `OWNER_LOST`, daemon restart, `setsid` escape, unmanaged/identity
-  guard, admission queue + timeouts, observe vs. enforce, stale-hash cleanup
-  rejection, launcher signals (exec failure, group stop), the scaled demo, and
-  the leak-rate evaluation.
+  `msg_qbytes` and `shmmax`). 89 test cases / 493 assertions on the `production`
+  branch, 103 / 549 once the default branch's extra growth/additional tests are
+  merged in.
+* `tests/scenarios/*.sh` — 23 end-to-end scripts: terminal close (SIGHUP),
+  launcher `SIGKILL` → `OWNER_LOST`, daemon restart, `setsid` escape, pid reuse,
+  unmanaged/identity guard, admission queue + timeouts, observe vs. enforce,
+  stale-hash cleanup rejection, launcher signals (exec failure, group stop), the
+  scaled demo, the leak-rate evaluation, the escape-share metric
+  (`--escape-count`), the lean `watch --json --no-procs` payload, disk cleanup
+  (stray Biome + caches), and session discovery/adoption.
 * `tests/scenarios/fullscale_demo.sh` — **opt-in, run by hand** (it takes the
   machine for a minute and it thrashes): the brief's `pw-sim demo --scale 1.0`,
   13.4 GB of dirty pages held for 40 s while the kernel's free / active /
@@ -231,13 +247,17 @@ Full contract: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 * `procwardend --record eval.csv` + `pw-eval --rates 10,50,100` produce
   [`docs/EVALUATION.md`](docs/EVALUATION.md) — false/missed triggers of the
   percentage rule and the combined rule against kernel ground truth, plus
-  overshoot per leak rate.
+  overshoot per leak rate and the escape share.
 
 Differences between this brief and what macOS actually does are recorded in
 [`docs/DEVIATIONS.md`](docs/DEVIATIONS.md); the phase-by-phase brief is
 [`docs/PROCWARDEN_CPP_PHASES.md`](docs/PROCWARDEN_CPP_PHASES.md); the machine
 contracts are [`docs/PROTOCOL.md`](docs/PROTOCOL.md); and the hand-off state
-every teammate should read first is [`docs/CONTEXT.md`](docs/CONTEXT.md).
+every teammate should read first is [`docs/CONTEXT.md`](docs/CONTEXT.md). The
+flow diagrams, terminal layouts, efficiency numbers, publication verdict and
+verified install sequence are in the generated report
+[`docs/ProcWarden_Report.pdf`](docs/ProcWarden_Report.pdf) (regenerate with
+`python3 tools/report_pdf.py`, which needs matplotlib — the anaconda Python).
 
 ---
 
@@ -248,6 +268,6 @@ CMakeLists.txt  CMakePresets.json
 include/pw/     os/ core/ ipc/ + config, result, log
 src/            os/ core/ ipc/ common/ daemon/ cli/ sim/
 tests/unit/     *.cpp          tests/scenarios/*.sh
-tools/eval.cpp  docs/          third_party/ (json.hpp, doctest.h)
+tools/eval.cpp  tools/report_pdf.py   docs/          third_party/ (json.hpp, doctest.h)
 legacy/c11/     the superseded C prototype - not built, kept for history
 ```
