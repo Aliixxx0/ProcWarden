@@ -198,12 +198,20 @@ std::optional<Error> Config::validate() const {
         return Error{EINVAL, "sample_interval_ms out of range"};
     if (grace_ms < 0 || poll_ms < 10)
         return Error{EINVAL, "grace_ms/poll_ms out of range"};
-    if (band_worse_samples < 1 || band_better_samples < 1)
-        return Error{EINVAL, "band hysteresis sample counts must be >= 1"};
+    if (band_worse_samples < 1 || band_worse_samples > 100 || band_better_samples < 1 ||
+        band_better_samples > 100)
+        return Error{EINVAL, "band hysteresis sample counts must be between 1 and 100"};
     if (budget_cap_percent <= 0 || budget_cap_percent > 100)
         return Error{EINVAL, "budget_cap_percent out of range"};
-    if (swapout_window < 1 || swapout_hits < 1 || swapout_hits > swapout_window)
-        return Error{EINVAL, "swapout window/hits out of range"};
+    if (swapout_window < 1 || swapout_window > 20 || swapout_hits < 1 || swapout_hits > 20 ||
+        swapout_hits > swapout_window)
+        return Error{EINVAL, "swapout hits/window must be 1..20 with hits <= window"};
+    if (ratio_threshold < 1.0 || ratio_threshold > 10.0)
+        return Error{EINVAL, "ratio_threshold must be between 1.0 and 10.0"};
+    if (ratio_hold_s < 1 || ratio_hold_s > 600)
+        return Error{EINVAL, "ratio_hold_s must be between 1 and 600 seconds"};
+    if (baseline_days < 1 || baseline_days > 365)
+        return Error{EINVAL, "baseline_days must be between 1 and 365 days"};
     if (cleanup_include.empty())
         return Error{EINVAL, "cleanup.include must name at least one item class"};
     if (ram_capacity_gb != 0.0 && (ram_capacity_gb < 1.0 || ram_capacity_gb > 1024.0))
