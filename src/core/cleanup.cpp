@@ -39,7 +39,28 @@ std::string gb_string(uint64_t bytes) {
     return buf;
 }
 
+std::string basename_of(const std::string& path) {
+    const std::size_t slash = path.find_last_of('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
 }  // namespace
+
+bool is_stray_biome_process(const std::string& exe, const std::vector<std::string>& argv) {
+    if (exe.empty()) return false;
+    // Apple's system paths first: /usr/libexec/biometrickitd and the
+    // BiomeStreams biomed are never ours to signal (invariant 7), whatever
+    // their argv looks like.
+    if (exe.starts_with("/System/") || exe.starts_with("/usr/")) return false;
+    // Exact basename: rejects biometrickitd, biomed, biomejs-anything.
+    if (basename_of(exe) != "biome") return false;
+    // argv[0] is the program-name slot; the marker must be a real argument,
+    // so a plain `biome check .` is not a stray server.
+    for (std::size_t i = 1; i < argv.size(); ++i) {
+        if (argv[i] == "__run_server" || argv[i] == "lsp-proxy") return true;
+    }
+    return false;
+}
 
 CleanupPlan plan_cleanup(const CleanupInput& in) {
     CleanupPlan plan;
@@ -147,6 +168,49 @@ CleanupPlan plan_cleanup(const CleanupInput& in) {
                 if (item.pids.empty()) continue;
                 item.label = "idle " + phase_label(phase) + " lane in " + s.project;
                 item.detail = "terminate " + std::to_string(item.pids.size()) + " processes";
+                plan.items.push_back(std::move(item));
+            }
+        }
+
+        // Stray Biome linter processes (server / LSP proxy). They are
+        // unmanaged, so they are only ever *proposed* here: nothing is
+        // signalled until the plan is approved (invariant 5), and the
+        // executor re-checks (pid, start) identity per process (invariant 2).
+        // Registered work claims its pids first (items above), so a session
+        // member is never double-listed.
+        if (enabled(in.include, "biome")) {
+            // Members of sessions that are still running are in use: never
+            // cleanup victims (invariant 1, brief "Never" row - the frontmost
+            // editor's processes stay). Eligible members of Done/OwnerLost
+            // sessions were already claimed by the items above.
+            std::unordered_set<int32_t> in_use;
+            for (const auto& s : in.sessions) {
+                if (s.state == SessionState::Done || s.state == SessionState::OwnerLost)
+                    continue;
+                for (const auto& m : s.members) in_use.insert(m.pid);
+            }
+            CleanupItem item;
+            item.kind = ItemKind::Ram;
+            std::string pid_list;
+            std::string cwd_list;
+            for (const auto& stray : in.strays) {
+                if (!is_stray_biome_process(stray.exe, stray.argv)) continue;
+                if (in_use.count(stray.pid) != 0) continue;
+                if (!claim(stray.pid)) continue;
+                item.pids.push_back(ProcRef{stray.pid, stray.start_sec, stray.start_usec});
+                item.bytes += stray.footprint;
+                if (!pid_list.empty()) pid_list += ',';
+                pid_list += std::to_string(stray.pid);
+                if (!stray.cwd.empty() && cwd_list.find(stray.cwd) == std::string::npos) {
+                    if (!cwd_list.empty()) cwd_list += ' ';
+                    cwd_list += stray.cwd;
+                }
+            }
+            if (!item.pids.empty()) {
+                item.label = "stray Biome server/LSP processes";
+                // The item states the summed footprint (item.bytes, shown by
+                // the plan) plus the pid list and cwd it would stop.
+                item.detail = "pids " + pid_list + " cwd " + (cwd_list.empty() ? "?" : cwd_list);
                 plan.items.push_back(std::move(item));
             }
         }

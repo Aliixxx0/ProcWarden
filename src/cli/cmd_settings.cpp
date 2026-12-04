@@ -144,6 +144,12 @@ void print_set_usage() {
         "  %sprocwarden set growth <MB/s>%s         what counts as a growing session (0.1-1000)\n"
         "  %sprocwarden set grace <seconds>%s       SIGTERM before SIGKILL (1-3600)\n"
         "  %sprocwarden set budget-cap <percent>%s  the most of RAM a budget may claim\n"
+        "  %sprocwarden set band-worse <1-100>%s    samples a band must stay worse before it drops\n"
+        "  %sprocwarden set band-better <1-100>%s   samples before a band recovers (plus the margin)\n"
+        "  %sprocwarden set ratio <1.0-10.0>%s      how many times usual before the panel says so\n"
+        "  %sprocwarden set ratio-hold <1-600>%s    seconds the ratio must stay high before it counts\n"
+        "  %sprocwarden set swapout <hits>/<window>%s  swap-out samples needed (each 1-20, e.g. 5/10)\n"
+        "  %sprocwarden set baseline-days <1-365>%s how far back the normal range looks\n"
         "\n"
         "  %sprocwarden settings%s                 show everything with explanations\n"
         "  %sprocwarden doctor%s                   check it all and say how to fix it\n",
@@ -161,6 +167,12 @@ void print_set_usage() {
         theme::value(), theme::reset(),  // growth
         theme::value(), theme::reset(),  // grace
         theme::value(), theme::reset(),  // budget-cap
+        theme::value(), theme::reset(),  // band-worse
+        theme::value(), theme::reset(),  // band-better
+        theme::value(), theme::reset(),  // ratio
+        theme::value(), theme::reset(),  // ratio-hold
+        theme::value(), theme::reset(),  // swapout
+        theme::value(), theme::reset(),  // baseline-days
         theme::head(), theme::reset(),   // settings
         theme::head(), theme::reset());  // doctor
 }
@@ -291,6 +303,35 @@ int cmd_settings(const std::vector<std::string>& args) {
     row("growth", growth, "what counts as a session growing");
     row("grace", grace, "SIGTERM gets this long before SIGKILL");
     row("budget-cap", cap, "the most of RAM a budget may claim");
+    std::printf("\n");
+
+    // When the daemon decides to change its mind: hysteresis, the "N times
+    // usual" ratio, swap-out pressure and how far back history reaches.
+    std::printf("%sDecisions%s\n", theme::head(), theme::reset());
+    char band_worse[16];
+    char band_better[16];
+    char ratio[16];
+    char ratio_hold[16];
+    char swapout[24];
+    char baseline[16];
+    char swapout_what[72];
+    std::snprintf(band_worse, sizeof(band_worse), "%d", cfg.band_worse_samples);
+    std::snprintf(band_better, sizeof(band_better), "%d", cfg.band_better_samples);
+    std::snprintf(ratio, sizeof(ratio), "%.1fx", cfg.ratio_threshold);
+    std::snprintf(ratio_hold, sizeof(ratio_hold), "%ds", cfg.ratio_hold_s);
+    std::snprintf(swapout, sizeof(swapout), "%d/%d", cfg.swapout_hits, cfg.swapout_window);
+    std::snprintf(baseline, sizeof(baseline), "%dd", cfg.baseline_days);
+    row("band-worse", band_worse,
+        "samples a band must stay worse before it drops");
+    row("band-better", band_better,
+        "samples before a band recovers (needs the margin too)");
+    row("ratio", ratio, "how many times usual before the panel says so");
+    row("ratio-hold", ratio_hold, "the ratio must stay this long before it counts");
+    std::snprintf(swapout_what, sizeof(swapout_what),
+                  "%d swap-outs in the last %d samples push the band up", cfg.swapout_hits,
+                  cfg.swapout_window);
+    row("swapout", swapout, swapout_what);
+    row("baseline-days", baseline, "how far back the normal range looks");
     std::printf("\n");
 
     std::printf("%sMachine, just measured%s\n", theme::head(), theme::reset());
@@ -518,6 +559,89 @@ int cmd_set(const std::vector<std::string>& args) {
         j["budget_cap_percent"] = static_cast<int>(percent);
         affects = "a session budget can claim at most " + std::to_string(percent) +
                   "% of RAM";
+    } else if (key == "band-worse") {
+        long n = 0;
+        if (!parse_int(value, n) || n < 1 || n > 100) {
+            std::fprintf(stderr,
+                         "procwarden set: band-worse must be a number of samples from 1 to 100 "
+                         "(got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["band_worse_samples"] = static_cast<int>(n);
+        affects = "a band must stay worse for " + std::to_string(n) +
+                  (n == 1 ? " sample" : " samples") + " before it drops";
+    } else if (key == "band-better") {
+        long n = 0;
+        if (!parse_int(value, n) || n < 1 || n > 100) {
+            std::fprintf(stderr,
+                         "procwarden set: band-better must be a number of samples from 1 to 100 "
+                         "(got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["band_better_samples"] = static_cast<int>(n);
+        affects = "a band recovers after " + std::to_string(n) +
+                  (n == 1 ? " sample" : " samples") + " better than the line (plus the margin)";
+    } else if (key == "ratio") {
+        char* end = nullptr;
+        const double v = std::strtod(value.c_str(), &end);
+        if (value.empty() || end == nullptr || *end != '\0' || v < 1.0 || v > 10.0) {
+            std::fprintf(stderr,
+                         "procwarden set: ratio must be a number from 1.0 to 10.0 - how many "
+                         "times a session's usual memory it may use before the panel says so "
+                         "(got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["ratio_threshold"] = v;
+        char text[128];
+        std::snprintf(text, sizeof(text),
+                      "the panel says 'N times usual' once a session reaches %.1fx", v);
+        affects = text;
+    } else if (key == "ratio-hold") {
+        long seconds = 0;
+        if (!parse_int(value, seconds) || seconds < 1 || seconds > 600) {
+            std::fprintf(stderr,
+                         "procwarden set: ratio-hold must be 1..600 seconds (got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["ratio_hold_s"] = static_cast<int>(seconds);
+        affects = "a session must stay above the ratio for " + std::to_string(seconds) +
+                  (seconds == 1 ? " second" : " seconds") + " before it counts";
+    } else if (key == "swapout") {
+        // One key, two values: `swapout <hits>/<window>` (e.g. 5/10 = five
+        // swap-out samples inside a ten-sample window).
+        const auto slash = value.find('/');
+        long hits = 0;
+        long window = 0;
+        const bool well_formed = slash != std::string::npos && slash > 0 &&
+                                 parse_int(value.substr(0, slash), hits) &&
+                                 parse_int(value.substr(slash + 1), window);
+        if (!well_formed || hits < 1 || hits > 20 || window < 1 || window > 20 ||
+            hits > window) {
+            std::fprintf(stderr,
+                         "procwarden set: swapout must be <hits>/<window>, each from 1 to 20 "
+                         "and hits <= window (e.g. 5/10); got '%s'\n",
+                         value.c_str());
+            return 2;
+        }
+        j["swapout_hits"] = static_cast<int>(hits);
+        j["swapout_window"] = static_cast<int>(window);
+        affects = std::to_string(hits) + " swap-outs in the last " + std::to_string(window) +
+                  " samples push the band up";
+    } else if (key == "baseline-days") {
+        long days = 0;
+        if (!parse_int(value, days) || days < 1 || days > 365) {
+            std::fprintf(stderr,
+                         "procwarden set: baseline-days must be 1..365 days (got '%s')\n",
+                         value.c_str());
+            return 2;
+        }
+        j["baseline_days"] = static_cast<int>(days);
+        affects = "the normal range is learned from the last " + std::to_string(days) +
+                  (days == 1 ? " day" : " days") + " of history";
     } else {
         std::fprintf(stderr, "procwarden set: unknown setting '%s'\n", key.c_str());
         print_set_usage();
@@ -564,6 +688,17 @@ int cmd_set(const std::vector<std::string>& args) {
         if (key == "sample") return std::to_string(c.sample_interval_ms) + "ms";
         if (key == "grace") return std::to_string(c.grace_ms / 1000) + "s";
         if (key == "budget-cap") return std::to_string(c.budget_cap_percent) + "%";
+        if (key == "band-worse") return std::to_string(c.band_worse_samples);
+        if (key == "band-better") return std::to_string(c.band_better_samples);
+        if (key == "ratio-hold") return std::to_string(c.ratio_hold_s) + "s";
+        if (key == "swapout")
+            return std::to_string(c.swapout_hits) + "/" + std::to_string(c.swapout_window);
+        if (key == "baseline-days") return std::to_string(c.baseline_days) + "d";
+        if (key == "ratio") {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%.1fx", c.ratio_threshold);
+            return std::string(buf);
+        }
         if (key == "growth") {
             char buf[32];
             std::snprintf(buf, sizeof(buf), "%.1f MB/s", c.growth_mb_s);

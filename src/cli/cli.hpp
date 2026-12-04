@@ -5,8 +5,11 @@
 #include <vector>
 
 #include "pw/config.hpp"
+#include "pw/core/discovery.hpp"
+#include "pw/core/snapshot.hpp"
 #include "pw/ipc/protocol.hpp"
 #include "pw/ipc/status_table.hpp"
+#include "pw/ipc/stream.hpp"
 #include "pw/os/msgq.hpp"
 #include "pw/os/shm.hpp"
 
@@ -40,7 +43,8 @@ std::string hash_hex(uint64_t hash);
 // Absolute path of an executable on PATH, or "" (used by install and doctor).
 std::string which_command(const std::string& name);
 void cli_sleep_ms(int ms);
-std::string status_to_json(const StatusTable& t);
+// status_to_json() is declared in pw/ipc/stream.hpp - its single definition
+// lives in src/ipc/stream.cpp (CONTEXT §5 warns against a second one).
 void draw_dashboard(const StatusTable& t);
 void print_status_line(const StatusTable& t);
 
@@ -53,6 +57,12 @@ int cmd_history(const std::vector<std::string>& args);
 int cmd_watch(const std::vector<std::string>& args);
 int cmd_status(const std::vector<std::string>& args);
 int cmd_ctl(const std::vector<std::string>& args);
+// Phase 6 session discovery (src/cli/cmd_discover.cpp): read-only listing of
+// the .procwarden/sessions.json watch list.
+int cmd_discover(const std::vector<std::string>& args);
+// Discovery helpers shared by `discover` and `ctl adopt --id`.
+Result<std::vector<SessionRule>> load_watch_rules(const std::string& project_dir);
+ScanProc scan_proc_of(const ProcInfo& p, bool need_cwd, bool need_argv);
 int cmd_cleanup(const std::vector<std::string>& args);
 int cmd_top(const std::vector<std::string>& args);
 int cmd_install(const std::vector<std::string>& args, const std::string& self_path);

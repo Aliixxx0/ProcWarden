@@ -1,4 +1,5 @@
 #include <dirent.h>
+#include <libproc.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -58,9 +59,16 @@ bool remove_recursive(const std::string& path) {
 
 bool remove_tree_safe(const std::string& path, const std::string& home) {
     char resolved[PATH_MAX] = {};
+    char resolved_home[PATH_MAX] = {};
     if (realpath(path.c_str(), resolved) == nullptr) return false;
+    // Resolve the home too before the prefix check: $HOME can sit under a
+    // symlinked prefix (macOS exposes TMPDIR as /var -> /private/var), and
+    // comparing a resolved path against an unresolved home would refuse
+    // every otherwise-safe delete. Invariant: only paths inside the real
+    // home directory are ever removed.
+    if (realpath(home.c_str(), resolved_home) == nullptr) return false;
     const std::string r(resolved);
-    const std::string h(home);
+    const std::string h(resolved_home);
     if (r.size() <= h.size() || r.compare(0, h.size(), h) != 0 || r[h.size()] != '/')
         return false;
     if (!remove_recursive(r)) return false;
@@ -178,7 +186,9 @@ std::vector<CacheInfo> measure_caches(const Config& cfg, const std::string& proj
         {"npm", home + "/.npm/_cacache", "npm cache clean --force"},
         {"pnpm", home + "/Library/pnpm/store", "pnpm store prune"},
         {"bun", home + "/.bun/install/cache", "bun pm cache rm"},
-        {"biome", home + "/Library/Caches/com.biomejs.biome", ""},
+        // Verified per machine (DEV-004): Biome's CLI uses the dev.biomejs.biome
+        // bundle id, so the cache lives at dev.biomejs.biome, not com.biomejs.biome.
+        {"biome", home + "/Library/Caches/dev.biomejs.biome", ""},
     };
 
     auto expand = [&](const std::string& p) {
@@ -274,6 +284,44 @@ CleanupInput build_cleanup_input(DaemonState& st, bool include_ram, bool include
     }
 
     in.caches = measure_caches(st.cfg, project_dir);
+
+    // Stray Biome linter processes (Phase 11): proposed only when the user's
+    // cleanup manifest (cleanup-rules.json) exists on this machine - without
+    // it there is no machine-verified cleanup configuration (DEV-004), so we
+    // never even plan to stop processes. Candidates are narrowed by comm
+    // first (free: it comes from the snapshot), argv/exe are read only for
+    // those few rows; the yes/no decision is the pure
+    // pw::is_stray_biome_process() in the planner.
+    auto rules_exist = [](const std::string& path) {
+        std::ifstream in(path);
+        return static_cast<bool>(in);
+    };
+    bool rules_present = rules_exist(procwarden_home() + "/cleanup-rules.json");
+    if (!rules_present && !project_dir.empty())
+        rules_present = rules_exist(project_dir + "/.procwarden/cleanup-rules.json");
+    const bool want_biome =
+        std::find(in.include.begin(), in.include.end(), "biome") != in.include.end();
+    if (include_ram && want_biome && rules_present && snap.ok()) {
+        for (const auto& proc : snap.value().procs) {
+            if (std::strcmp(proc.comm, "biome") != 0) continue;
+            auto argv = cmdline_env(proc.pid, proc.start_sec, proc.start_usec);
+            if (!argv.ok() || argv.value().argv.empty()) continue;
+
+            StrayProc stray;
+            stray.pid = proc.pid;
+            stray.start_sec = proc.start_sec;
+            stray.start_usec = proc.start_usec;
+            stray.footprint = proc.footprint;
+            stray.argv = std::move(argv.value().argv);
+            char path[PROC_PIDPATHINFO_MAXSIZE] = {};
+            stray.exe = proc_pidpath(proc.pid, path, sizeof(path)) > 0
+                            ? std::string(path)
+                            : stray.argv[0];
+            auto cwd = cwd_of(proc.pid);
+            if (cwd.ok()) stray.cwd = cwd.value();
+            in.strays.push_back(std::move(stray));
+        }
+    }
     return in;
 }
 
@@ -288,6 +336,8 @@ void run_cleanup(DaemonState& st, const CleanupPlan& plan) {
 
     bool all_ok = true;
     bool any_ram = false;
+    bool any_disk = false;
+    uint64_t disk_freed = 0;
     for (std::size_t i = 0; i < plan.items.size(); ++i) {
         const CleanupItem& item = plan.items[i];
         set_item_status(st, i, ItemStatus::Clearing);
@@ -295,15 +345,39 @@ void run_cleanup(DaemonState& st, const CleanupPlan& plan) {
         bool ok = false;
         if (item.kind == ItemKind::Ram) {
             any_ram = true;
+            // Phase 10/11: report the summed footprint of the processes this
+            // item stops *before* terminating them (item.bytes is the plan's
+            // stated footprint).
+            if (!item.pids.empty())
+                PW_LOG(LogLevel::Info, "cleanup", item.label.c_str(), "stopping",
+                       "%zu processes, ≈ %.1f MB footprint", item.pids.size(),
+                       static_cast<double>(item.bytes) / (1024.0 * 1024.0));
             ok = terminate_refs(st, item.pids, item.whole_session);
         } else if (!item.command.empty()) {
+            any_disk = true;
+            const uint64_t before = dir_size(item.detail).value_or(0);
             std::string output;
             ok = run_shell(item.command, output) == 0;
             if (!output.empty())
                 PW_LOG(LogLevel::Info, "cleanup", item.label.c_str(), "command", "%s",
                        output.substr(0, 200).c_str());
+            if (ok) {
+                const uint64_t after = dir_size(item.detail).value_or(0);
+                const uint64_t freed = before > after ? before - after : 0;
+                disk_freed += freed;
+                PW_LOG(LogLevel::Info, "cleanup", item.label.c_str(), "disk",
+                       "≈ %.2f GB disk freed", static_cast<double>(freed) / kGiB);
+            }
         } else {
+            any_disk = true;
+            const uint64_t before = dir_size(item.detail).value_or(0);
             ok = remove_tree_safe(item.detail, home_dir());
+            if (ok) {
+                // The directory itself is gone: everything it held was freed.
+                disk_freed += before;
+                PW_LOG(LogLevel::Info, "cleanup", item.label.c_str(), "disk",
+                       "≈ %.2f GB disk freed", static_cast<double>(before) / kGiB);
+            }
         }
 
         all_ok = all_ok && ok;
@@ -323,6 +397,13 @@ void run_cleanup(DaemonState& st, const CleanupPlan& plan) {
     }
     PW_LOG(all_ok ? LogLevel::Info : LogLevel::Warn, "cleanup", "-", "done", "%s",
            plan_summary(plan).c_str());
+
+    // Phase 11: report the totals. Disk is the measured change in directory
+    // size summed over the items above; RAM is the measured change in used
+    // RAM five seconds later (an estimate, never faked).
+    if (any_disk)
+        PW_LOG(LogLevel::Info, "cleanup", "-", "freed", "≈ %.2f GB disk freed",
+               static_cast<double>(disk_freed) / kGiB);
 
     // Phase 10: report the footprint before termination and the measured
     // change in used RAM five seconds later (an estimate, never faked).

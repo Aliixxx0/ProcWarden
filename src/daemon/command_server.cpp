@@ -237,19 +237,40 @@ void handle_message(DaemonState& st, const PwMsg& msg) {
             LockGuard guard(st.mu);
             const auto parts = split(msg_text(msg), '|');
             if (parts.size() < 4) {
-                reply(st, msg, kReplyError, "adopt: tool|project|path|pgid");
+                reply(st, msg, kReplyError, "adopt: tool|project|path|pgid[|id]");
                 return;
+            }
+            const int32_t pgid = std::atoi(parts[3].c_str());
+            if (pgid <= 0) {
+                reply(st, msg, kReplyError, "adopt: bad pgid");
+                return;
+            }
+            // Consent round trip (never adopt silently): the CLI only sends
+            // this after `discover` listed the candidate and re-checked the
+            // pid against its sessions.json rule. A process group that is
+            // already tracked must not fork a second session.
+            for (const auto& existing : st.sessions) {
+                if (existing.pgid == pgid && existing.state != SessionState::Done) {
+                    reply(st, msg, kReplyRefused,
+                          "already tracked as session " + std::to_string(existing.id));
+                    return;
+                }
             }
             Session s;
             s.id = st.next_session_id++;
             s.tool = parts[0].empty() ? "opencode" : parts[0];
             s.project = parts[1].empty() ? base_name(parts[2]) : parts[1];
             s.project_path = parts[2];
-            s.pgid = std::atoi(parts[3].c_str());
+            s.pgid = pgid;
+            // Optional 5th field: the sessions.json id, reused as the label.
+            if (parts.size() > 4 && !parts[4].empty()) s.name = parts[4];
             s.state = SessionState::Detached;
             s.pausable = false;
             st.sessions.push_back(s);
             sync_registry_locked(st);
+            PW_LOG(LogLevel::Info, "adopt", s.project.c_str(), "adopt",
+                   "session %d pgid %d (%s)", s.id, s.pgid,
+                   s.name.empty() ? "hand" : s.name.c_str());
             reply(st, msg, kReplyAdmit, "adopted", 0, s.id);
             return;
         }

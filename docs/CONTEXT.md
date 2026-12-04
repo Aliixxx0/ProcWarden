@@ -45,8 +45,8 @@ Current state of those gates (as of the last commit):
 | Gate | Result |
 |---|---|
 | presets `debug` / `ubsan` / `tsan` / `release` | all build clean with `-Wall -Wextra -Wpedantic -Werror` |
-| `pw-tests` | **70 cases / 380 assertions, all pass** (release and ubsan) |
-| `tests/scenarios/run_all.sh` | **19 scripts** (see §5 for how to add one) |
+| `pw-tests` | **89 cases / 493 assertions, all pass** (release and ubsan) |
+| `tests/scenarios/run_all.sh` | **23 scripts** (see §5 for how to add one) |
 | `fullscale_demo.sh` | opt-in, see §6 |
 
 CI (`.github/workflows/`): `ci.yml` builds both presets and runs unit tests +
@@ -81,18 +81,21 @@ keep it honest.
 | 4 | `pw-sim` (app/agent/devserver/watcher/demo, pipes, SIGUSR1 leak, `setsid` escape) | done; workers `exec` (DEV-005) |
 | 5 | launcher `procwarden run` | done, scenario 11 |
 | 6 | daemon (monitor / command / enforcer threads, registry restore) | done, scenarios 02–04 |
+| 6b | session discovery: pure matcher (`cwd`/`comm`/`argv` rules), read-only `discover`, consent adoption via `OP_ADOPT` (narrows DEV-007, new DEV-009) | done, scenario 23 |
 | 7 | `.procwarden/` + `init --storage` + history prune | done, tested |
-| 7b | `procwarden settings` + `set ram\|agents\|errors\|policy\|alerts\|range\|idle\|cleanup\|notify\|sample\|growth\|grace\|budget-cap` (validates, writes, reloads the daemon) | done, scenarios 18/19 |
+| 7b | `procwarden settings` + `set ram\|agents\|errors\|policy\|alerts\|range\|idle\|cleanup\|notify\|sample\|growth\|grace\|budget-cap\|band-worse\|band-better\|ratio\|ratio-hold\|swapout\|baseline-days` (each validates before writing, then reloads the daemon) | done, scenarios 18/19/21 |
 | 7c | `procwarden history` (chart + what the baselines concluded) and `procwarden doctor` (11 checks, `--json`, exit 1 on failure) | done, scenario 19 |
 | 8 | baselines (0.5 GB rounding, active-only samples, per (tool,phase) usual) | done, tested |
 | 9 | decision engine (40/20/10 bands, hysteresis, budget, observe default) | done, tested |
 | 10 | enforcer (TERM→CONT→grace→KILL, renice, EPERM log, ≈freed estimate) | done, tested |
 | 11 | cleanup planner + approval by hash + re-plan on approve | done, scenarios 08/09 |
+| 11b | stray Biome detection (pure: exact `biome` basename + `__run_server`/`lsp-proxy`, never `/System` or `/usr`) as an **approved** RAM item; disk-freed measured per item and in total; default cache fixed to `dev.biomejs.biome`; `remove_tree_safe` realpath fix | done, scenario 22 |
 | 12 | publisher, `watch --json`, `top`, `ctl`, `install`/`uninstall` | done, scenarios 07/12 |
 | 12b | two terminal looks (`src/cli/theme.hpp`): settings = cyan/yellow, live = band-coloured with RAM **percent + bar + number + 120 s chart**, swap and cache; `--color=always\|never\|auto` + `NO_COLOR` | done, scenario 18 |
 | 12c | `top` keys: arrows, `p`/`r`, `x` (asks), `X` (force), `q`/`Q`, `Esc Esc` → "Are you sure?" | done, pty-tested |
 | 12d | `install` refuses until **graphify** is installed, then reports it in the checklist | done, scenario 18 |
-| 13 | scenarios, `procwardend --record`, `pw-eval`, docs | done, this file |
+| 12e | `watch --json --no-procs` for the IDE: `procs` stays but empty, 49.7 KB → 1.5 KB per line (documented in PROTOCOL §3) | done, scenario 21 |
+| 13 | scenarios, `procwardend --record`, `pw-eval` (false/missed triggers, overshoot **and** the escape share: 5/5, 100 %), docs | done, this file |
 
 ---
 
@@ -187,6 +190,11 @@ same files. After merging, verify both branches: `ci.yml` triggers on
 * **Guard graphify-only assertions with `have_graphify` / `skip`.** Runners do
   not have graphify, and `install`/`doctor` correctly refuse without it - so
   assert that they refuse, rather than that they succeed.
+* **Never `pgrep -f` a pattern you were told not to touch.** `-f` matches the
+  *whole command line of any process*, including your own editor's live
+  `biome __run_server`: an agent probing fixtures that way TERMed the real
+  server (it respawned later as a new pid, but the point stands). Track only
+  pids you created (`$!`), and build fixtures you own - see DEV-010.
 * `watch --json` **never ends** — always bound it: `with_timeout 3 … watch --json`.
   The dashboard (`watch` without `--json`) exits on EPIPE like the JSON stream.
 * Orphaned `pw-sim` workers survive a killed launcher; scenarios clean up in
@@ -238,10 +246,13 @@ same files. After merging, verify both branches: `ci.yml` triggers on
 
 Nothing here is a stub in delivered code — these are decisions to revisit:
 
-* **Session discovery** is consent-only (`ctl adopt`); the daemon deliberately
-  does not scan the process table for candidates (DEV-007). If someone needs
-  "Start watching" auto-discovery from `sessions.json`, implement it with an
-  explicit consent round-trip.
+* **Session discovery is client-side and read-only by design** (DEV-009
+  narrows DEV-007): `procwarden discover` lists candidates from
+  `sessions.json`, `ctl adopt --id … --pid …` takes consent — the daemon still
+  never walks the process table, and it refuses a pgid a live session already
+  owns. Not done on purpose: `discover` has no `--json` output, it does not
+  filter out already-tracked processes (that would need shm coupling), and
+  `match.cwd` needs an absolute path (no `~`).
 * **No `ForkExec` wrapper class**: `fork`/`execvp` are called raw in
   `cmd_run`, `pw-sim`, and `run_shell`. If the grader wants a named wrapper,
   extract one and point it at those three call sites.
@@ -253,13 +264,24 @@ Nothing here is a stub in delivered code — these are decisions to revisit:
 * **`scale 1.2` full-scale run** — offered, not attempted, because past
   physical RAM the jetsam kill list could reach the agent session itself.
 * Old Word reports in `docs/` describe the C11 prototype; leave them alone.
+* **Stray-process cleanup is gated on a manifest**: stray Biome items are
+  planned only when a `cleanup-rules.json` exists (home or project) *and*
+  `cleanup.include` lists `biome` - that is the brief's own manifest rule, and
+  the reason `08_cleanup_approval.sh` can never approve a plan containing your
+  editor's LSPs. On a machine where Biome is actually running, `22_cleanup_disk.sh`
+  reports its RAM-approve branch as `skip` for the same reason (its disk branch
+  always runs); on a CI runner with no Biome, the whole scenario runs.
+* **No RAM total is reported for disk-only plans** (nothing was stopped, so
+  there is nothing honest to report), and `watch.package_caches` is not wired
+  to the stray-process item yet.
 * **`set` covers every key a user would reach for** (`ram`, `agents`, `errors`,
   `policy`, `alerts`, `range`, `idle`, `cleanup`, `notify`, `sample`, `growth`,
-  `grace`, `budget-cap`). Still file-only: `ratio_*`, `growth_rise_mb` /
-  `growth_positive`, the `band_*` hysteresis counts, `swapout_*`,
-  `victim_cooldown_samples`, `baseline_*`, `ipc_*` and `demo_*` —
-  `src/cli/cmd_settings.cpp` has the validate → write → reload pattern, adding
-  one is a small, mechanical change.
+  `grace`, `budget-cap`, `band-worse`, `band-better`, `ratio`, `ratio-hold`,
+  `swapout`, `baseline-days`). Still file-only: `band_margin_points`,
+  `growth_rise_mb` / `growth_positive`, `victim_cooldown_samples`,
+  `baseline_min_hours`, `ipc_*` and `demo_*` — `src/cli/cmd_settings.cpp` has
+  the validate → write → reload pattern, adding one is a small, mechanical
+  change.
 * **`--session NAME` reaches the panel** (status-table `name`, shown instead of
   the project when set), and `budget_bytes` came with it, so `top` and the
   dashboard draw a budget bar. Notifications (`set notify on`) are macOS-only

@@ -56,7 +56,9 @@ nlohmann::json default_rules() {
           {"path", "~/Library/pnpm/store"},
           {"command", "pnpm store prune"}},
          {{"label", "bun"}, {"path", "~/.bun/install/cache"}, {"command", "bun pm cache rm"}},
-         {{"label", "biome"}, {"path", "~/Library/Caches/com.biomejs.biome"}, {"command", ""}}});
+         {{"label", "biome"},
+          {"path", "~/Library/Caches/dev.biomejs.biome"},
+          {"command", ""}}});
     return j;
 }
 

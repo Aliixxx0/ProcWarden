@@ -30,7 +30,7 @@ const char* agent_status_name(uint8_t s) {
 
 }  // namespace
 
-std::string status_to_json(const StatusTable& t) {
+std::string status_to_json(const StatusTable& t, bool include_procs) {
     using nlohmann::json;
     // §3.4 schema: one JSON object per line for the IDE. The extra fields
     // (ids, members, owner) are what `ctl` and `cleanup` need to be driven
@@ -103,13 +103,16 @@ std::string status_to_json(const StatusTable& t) {
     j["agents"] = std::move(agents);
 
     // Process rows from §3.3, including the escaped flag the membership
-    // engine sets for setsid/fork escapees.
+    // engine sets for setsid/fork escapees. `--no-procs` keeps the key but
+    // skips the rows (up to 512 of them are ~100 KB of every line); the
+    // `escaped` count is still computed, so it stays true.
     json procs = json::array();
     int escaped = 0;
     for (int i = 0; i < kMaxProcs; ++i) {
         const StatusProc& p = t.procs[i];
         if (p.pid == 0) continue;
         if (p.escaped != 0) ++escaped;
+        if (!include_procs) continue;
         json o;
         o["pid"] = p.pid;
         o["ppid"] = p.ppid;
