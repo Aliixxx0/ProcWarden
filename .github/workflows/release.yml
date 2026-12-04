@@ -1,0 +1,81 @@
+# GitHub Release: builds the release preset, packages the four user binaries as
+# a tarball, and publishes them as release assets when a `v*` tag is pushed.
+#
+# A manual run (Actions tab) only builds + packages + uploads an artifact as a
+# dry run - it does not create a release.
+#
+# The Homebrew tap (github.com/Aliixxx0/homebrew-procwarden) builds from the git
+# tag itself, so this tarball is the "download a binary, skip the build" path.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure (release)
+        run: cmake --preset release
+
+      - name: Build (release)
+        run: cmake --build --preset release
+
+      - name: Sanity (unit tests)
+        run: ./build/release/bin/pw-tests
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="0.0.0-$(git rev-parse --short HEAD)"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Package (darwin)
+        run: |
+          set -euo pipefail
+          V="${{ steps.version.outputs.version }}"
+          ARCH="$(uname -m)"
+          DIR="procwarden-${V}-${ARCH}-darwin"
+          mkdir -p "$DIR"
+          cp build/release/bin/procwarden \
+             build/release/bin/procwardend \
+             build/release/bin/pw-sim \
+             build/release/bin/pw-eval "$DIR/"
+          tar -czf "${DIR}.tar.gz" "$DIR"
+          shasum -a 256 "${DIR}.tar.gz" | tee "${DIR}.tar.gz.sha256"
+
+      - name: Upload artifact (manual runs)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v6
+        with:
+          name: procwarden-${{ steps.version.outputs.version }}
+          path: |
+            *.tar.gz
+            *.tar.gz.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (tag runs)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ steps.version.outputs.version }}"
+          ARCH="$(uname -m)"
+          gh release create "$GITHUB_REF_NAME" \
+            "procwarden-${V}-${ARCH}-darwin.tar.gz" \
+            "procwarden-${V}-${ARCH}-darwin.tar.gz.sha256" \
+            --title "ProcWarden ${GITHUB_REF_NAME}" \
+            --generate-notes
