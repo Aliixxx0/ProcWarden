@@ -103,6 +103,12 @@ procwarden set sample 500           # how often the daemon samples, in ms (200-6
 procwarden set growth 4.5           # what counts as a growing session, MB/s (0.1-1000)
 procwarden set grace 10             # SIGTERM before SIGKILL, in seconds (1-3600)
 procwarden set budget-cap 20        # the most of RAM a budget may claim, in percent
+procwarden set band-worse 3         # samples a band must stay worse before it drops (1-100)
+procwarden set band-better 10       # samples before a band recovers, plus the margin (1-100)
+procwarden set ratio 2              # "N times usual" before the panel says so (1.0-10.0)
+procwarden set ratio-hold 30        # seconds the ratio must stay high before it counts (1-600)
+procwarden set swapout 5/10         # 5 swap-out samples inside a 10-sample window (each 1-20)
+procwarden set baseline-days 14     # how far back the normal range looks (1-365)
 ```
 
 `set` validates first (a bad value exits 2 with a readable message), writes
@@ -113,8 +119,10 @@ the panel always shows which of the two you are on.
 `settings`, `doctor` and `history` only read; `set` is the only writer, and it
 refuses anything it cannot validate — including `cleanup off`, which is the one
 setting that may never be turned off. For scripts there is
-`procwarden watch --json --once` (one line, then exit, with a `schema` field)
-and `procwarden cleanup plan --json`.
+`procwarden watch --json --once` (one line, then exit, with a `schema` field),
+`procwarden watch --json --no-procs` (the same stream without the ~100 KB of
+process rows — the `procs` key is still there, just empty) and
+`procwarden cleanup plan --json`.
 
 **Two looks, deliberately different** — cool for configuration, band-coloured
 for live data:
