@@ -3,7 +3,7 @@
 # second, then `pw-eval` reports overshoot and any kernel ground truth.
 #
 # It is a separate workflow on purpose: it needs the whole runner for a couple
-# of minutes and it thrashes (docs/EVALUATION.md has the measured trace). Run
+# of minutes and it thrashes (the private evaluation notes have the trace). Run
 # it from the Actions tab (`workflow_dispatch`) or let the weekly schedule do it.
 
 name: fullscale-demo
@@ -31,7 +31,7 @@ jobs:
       - name: Full-scale demo (bounded and self-cleaning)
         env:
           # GitHub's macOS arm64 runners have 7 GB, not 16: scale 1.0 (the
-          # brief's 13.4 GB) belongs to a real Mac - see docs/EVALUATION.md.
+          # brief's 13.4 GB) belongs to a real Mac - see the private evaluation notes.
           PW_FULLSCALE_SCALE: "0.4"
           PW_FULLSCALE_SECONDS: "30"
         # The script bounds the workload itself; this bounds everything else so

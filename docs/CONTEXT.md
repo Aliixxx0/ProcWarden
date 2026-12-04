@@ -16,10 +16,11 @@ Last updated: 2026-11-30 (see `git log` for who touched what).
    invariants, commit format (`phase N: <summary>`).
 2. `docs/PROTOCOL.md` — the machine-readable contracts (msgq `PwMsg`, the shared
    status table, the JSON stream, `.procwarden/`, exit codes).
-3. `docs/DEVIATIONS.md` — every place macOS behaves differently from the brief,
-   with repro and smallest fix. **Add DEV-0xx here instead of improvising.**
-4. `docs/EVALUATION.md` — measured numbers from `pw-eval`, including the
-   full-scale demo trace.
+3. DEVIATIONS — every place macOS behaves differently from the brief, with
+   repro and smallest fix. **Add DEV-0xx here instead of improvising.** (Not in
+   this repo: machine-specific, kept in the encrypted redacted docs bundle.)
+4. EVALUATION — measured numbers from `pw-eval`, including the full-scale demo
+   trace. (Not in this repo: same reason.)
 5. This file — state, workflow, and the traps that already bit someone.
 
 Old C11 prototype lives in `legacy/c11/` and is **not built**. Do not "fix"
@@ -46,7 +47,7 @@ Current state of those gates (as of the last commit):
 |---|---|
 | presets `debug` / `ubsan` / `tsan` / `release` | all build clean with `-Wall -Wextra -Wpedantic -Werror` |
 | `pw-tests` | **97 cases / 528 assertions, all pass** (release and ubsan) |
-| `tests/scenarios/run_all.sh` | **24 scripts** (see §5 for how to add one) |
+| `tests/scenarios/run_all.sh` | **26 scripts** (see §5 for how to add one) |
 | `fullscale_demo.sh` | opt-in, see §6 |
 
 CI (`.github/workflows/`): `ci.yml` builds both presets and runs unit tests +
@@ -146,7 +147,7 @@ same files. After merging, verify both branches: `ci.yml` triggers on
 * Don't rename `pw::status_to_json`: it had two definitions once (CLI + stream)
   and only linked by luck. The single definition is `src/ipc/stream.cpp`.
 
-**macOS specifics (details in DEVIATIONS.md)**
+**macOS specifics (details in the private deviations notes)**
 * `KERN_PROCARGS2` shows only the argv/env an **`execve` copied** — `setenv()`
   after a plain `fork()` is invisible (DEV-005). That is why `pw-sim` workers
   exec themselves and the parent exports `PW_PHASE` *before* forking.
@@ -202,6 +203,10 @@ same files. After merging, verify both branches: `ci.yml` triggers on
   `trap`. Check `pgrep -fl pw-sim` before you start, and again before you leave.
 * `fullscale_demo.sh` is **not** in `run_all.sh`: it takes the machine for ~a
   minute and thrashes (see §6).
+* **Opt-in scenarios skip by default.** `26_brew_install.sh` only runs its real
+  `brew install` when `PW_TEST_BREW_INSTALL=1` (it is slow, needs the network
+  and a working Xcode/CLT, and writes to the real Homebrew) — otherwise it
+  prints `skip` and exits 0, so the suite stays network-free.
 
 ---
 

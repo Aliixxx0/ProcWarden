@@ -48,7 +48,7 @@ Result<long> MsgQueue::send(const void* data, std::size_t size, long mtype, int 
 //   < 0  first message with type <= |msgtyp|  (lowest type first)
 //
 // macOS implements the negative case as an upper bound in FIFO order, not as
-// "lowest type first" (see docs/DEVIATIONS.md DEV-001). To keep the brief's
+// "lowest type first" (DEV-001, private deviations notes). To keep the brief's
 // URGENT-before-NORMAL contract, probe exact types 1..|msgtyp| non-blocking
 // first and only then fall back to the kernel's blocking behaviour.
 Result<long> MsgQueue::recv(void* buf, std::size_t size, long msgtyp, int flags) {

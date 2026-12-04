@@ -294,7 +294,7 @@ def main():
             ("Install on a fresh environment", "READY", "verified below; graphify prerequisite enforced"),
             ("Terminal UI (no IDE extension)", "READY", "watch / top / settings / doctor / history"),
             ("IDE extension", "OUT OF SCOPE", "brief §12; contract ready in docs/PROTOCOL.md §8"),
-            ("Brief target numbers (14.2 GB / 3.8 GB)", "NEEDS 16 GB MAC", "this machine idles at 11.7 GB used; see EVALUATION.md"),
+            ("Brief target numbers (14.2 GB / 3.8 GB)", "NEEDS 16 GB MAC", "this machine idles at 11.7 GB used; see the private evaluation notes"),
             ("ASan / TSan runtime gates", "BLOCKED (toolchain)", "DEV-002; ubsan is the running gate"),
         ]
         ax.text(0.02, 0.88, "What", fontsize=9, weight="bold", color=GREY)
