@@ -223,3 +223,77 @@ status: 7; a 1 s window TERMs a 30 s command after 3 s with status 143; no
 stray processes left); scenarios 18 and 19 were re-run with `PATH` stripped of
 graphify (18: 27 ok + 1 skip, 19: all ok with `doctor fails and blames
 graphify`); the full suite with graphify present: 19/19 in 429 s.
+
+---
+
+## DEV-009 — session discovery exists, but the scan lives in the CLI (Phase 6)
+
+**Spec (Phase 6):** sessions started outside `run` are *found* from
+`sessions.json` match rules (tool + project working directory, via
+`PROC_PIDVNODEPATHINFO`'s cwd) and *registered with consent* - "never adopt
+silently". DEV-007 recorded the "no scan" cut; this entry describes the
+implemented half and narrows DEV-007: **the scan exists now, but it is a
+read-only client-side listing** - the daemon still never walks the process
+table on its own, so there is still no background discovery and no path to
+adoption that a human (or the IDE's "Start watching" button) did not take.
+
+**`match` keys** (documented in `include/pw/core/discovery.hpp`, all present
+keys are ANDed):
+
+| key | meaning |
+|---|---|
+| `cwd` | exact project working directory of the candidate |
+| `comm` | ECMAScript regex searched in the 16-char process name |
+| `argv` | ECMAScript regex searched in the joined argv (`cmdline_env`) |
+
+A rule whose `match` object is empty matches **nothing**: a watch-list entry
+has to say what to watch, so a stray entry can never sweep up the process
+table. One hit per (rule, process); `id` is required (an entry without one is
+skipped, because it could never be adopted by id).
+
+**macOS difference (the one real deviation):** `cwd_of()` reports the
+*resolved* path - on this Mac every `mktemp` project is `/var/folders/…` on
+the command line but `/private/var/folders/…` in `PROC_PIDVNODEPATHINFO`, so
+a literal comparison finds 0 candidates. Repro: init a project under
+`$TMPDIR`, add `{"match":{"cwd":"$PROJECT"}}`, run a process with that cwd,
+`procwarden discover` → `0 candidate(s)` with `/private/…` in the (debug)
+listing. Fix: the *rule's* path is canonicalised with
+`std::filesystem::weakly_canonical` in `load_watch_rules()` (`src/cli/
+cmd_discover.cpp`), before the pure matcher sees it. The matcher itself stays
+plain string equality (trailing `/` normalised), so it remains syscall-free
+and testable from a snapshot.
+
+**Shape of the implementation:**
+
+* Pure logic - `include/pw/core/discovery.hpp` + `src/core/discovery.cpp`:
+  `parse_sessions_json()`, `rules_need_cwd()/rules_need_argv()` (sampler
+  hints, so `cwd_of()`/`cmdline_env()` are only read when a rule asks for
+  them), and `discover_candidates(rules, procs, own_uid)` which never matches
+  another uid, pid ≤ 1, or a key-less rule. Unit-tested from plain strings:
+  `tests/unit/test_discovery.cpp`.
+* Read-only listing - `procwarden discover` (== `procwarden ctl discover`)
+  reads `<project>/.procwarden/sessions.json`, walks `snapshot()`, prints
+  `candidate session=… tool=… project=… pid=… pgid=… cwd=…` and never
+  contacts the daemon (works with it down). It skips pid ≤ 1, itself and its
+  caller (the shell that sits in the project directory by construction).
+* Consent - `procwarden ctl adopt --id s-… --pid N [--path DIR]` re-checks
+  the pid against *its own* rule with the same pure matcher **before** any
+  daemon contact and refuses a non-match ("no silent adoption"); labels
+  (`tool`, `project`, `project_path`) come from the file, and the `s-…` id is
+  carried in the optional 5th `|`-field of the existing `OP_ADOPT` text,
+  where it is stored as `Session.name`. The daemon additionally rejects
+  `pgid <= 0` and a process group already claimed by a live session (adopt is
+  not allowed to fork a duplicate). The hand-made path
+  (`--tool … --project … --path … --pgid N`) is unchanged.
+* While wiring the round trip: `cmd_ctl` used to accept only `kReplyOk`, but
+  the daemon answers `OP_ADOPT` with `kReplyAdmit` - so `ctl adopt` exited
+  **1 even when it worked**. It now treats `kReplyAdmit` as success and
+  prints the new session id (`ok: adopted session N`).
+
+**Tests:** `tests/unit/test_discovery.cpp` (12 cases: match, no-match,
+multiple projects, non-own-uid and pid 1 rejection, empty `match`, bad
+regex, missing id, malformed file, sampler hints) and
+`tests/scenarios/23_session_discovery.sh` (10 checks: discover lists exactly
+the candidate; the unmatched pid is not listed, not adopted and survives;
+unknown id and non-matching pid refused; adopt → members tracked and
+`Session.name == s-…`; a second adopt of the same group refused).
