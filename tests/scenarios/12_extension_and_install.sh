@@ -45,7 +45,7 @@ PLIST="$HOME/Library/LaunchAgents/com.procwarden.daemon.plist"
 # install refuses first when graphify is missing (that gate is asserted above),
 # so it only writes files - and is only checked here - where graphify exists.
 if have_graphify; then
-    "$BIN/procwarden" install --no-start --no-init > "$WORK/install.out" 2>&1
+    "$BIN/procwarden" install --no-start --no-init --skip-graphify > "$WORK/install.out" 2>&1
     if [ -f "$PLIST" ]; then
         pass "launchd plist written under the temporary HOME"
     else

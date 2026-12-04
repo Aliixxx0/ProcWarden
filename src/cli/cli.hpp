@@ -65,6 +65,8 @@ Result<std::vector<SessionRule>> load_watch_rules(const std::string& project_dir
 ScanProc scan_proc_of(const ProcInfo& p, bool need_cwd, bool need_argv);
 int cmd_cleanup(const std::vector<std::string>& args);
 int cmd_top(const std::vector<std::string>& args);
+// First-run "every session vs specific agents" choice (src/cli/cmd_setup.cpp).
+int cmd_setup(const std::vector<std::string>& args);
 int cmd_install(const std::vector<std::string>& args, const std::string& self_path);
 int cmd_uninstall(const std::vector<std::string>& args, const std::string& self_path);
 

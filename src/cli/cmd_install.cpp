@@ -13,6 +13,7 @@
 #include "cli.hpp"
 #include "theme.hpp"
 #include "pw/config.hpp"
+#include "pw/core/setup.hpp"
 
 namespace pw {
 namespace {
@@ -81,10 +82,8 @@ GraphifyState graphify_state() {
     return g;
 }
 
-int require_graphify() {
+int graphify_refusal() {
     const GraphifyState g = graphify_state();
-    if (g.library) return 0;
-
     std::fprintf(stderr,
                  "%sprocwarden install: graphify must be installed first%s\n"
                  "  graphify library   %sNOT FOUND%s (`graphify` is not on PATH)\n"
@@ -100,6 +99,31 @@ int require_graphify() {
     return 1;
 }
 
+// Default: install graphify if missing, update it in place if present (never
+// reinstall). `skip` restores the old "require but never touch" behaviour.
+int ensure_graphify(bool skip) {
+    GraphifyState g = graphify_state();
+    if (g.library) {
+        if (skip) return 0;
+        std::printf("  graphify found - updating it (not reinstalling): %s\n",
+                    graphify_pip_command(true).c_str());
+        std::fflush(stdout);
+        if (std::system(graphify_pip_command(true).c_str()) != 0)
+            std::printf("  (graphify update failed - keeping the installed copy)\n");
+        return 0;
+    }
+    // Missing.
+    if (skip) return graphify_refusal();
+    if (which_command("python3").empty()) return graphify_refusal();
+    std::printf("  graphify not found - installing: %s\n",
+                graphify_pip_command(false).c_str());
+    std::fflush(stdout);
+    std::system(graphify_pip_command(false).c_str());
+    g = graphify_state();
+    if (!g.library) return graphify_refusal();  // pip failed / no network
+    return 0;
+}
+
 }  // namespace
 
 int cmd_install(const std::vector<std::string>& args, const std::string& self_path) {
@@ -107,19 +131,25 @@ int cmd_install(const std::vector<std::string>& args, const std::string& self_pa
 
     bool no_start = false;
     bool no_init = false;
+    bool skip_graphify = false;
+    bool no_setup = false;
     for (const auto& arg : args) {
         if (arg == "--no-start")
             no_start = true;
         else if (arg == "--no-init")
             no_init = true;
+        else if (arg == "--skip-graphify")
+            skip_graphify = true;
+        else if (arg == "--no-setup")
+            no_setup = true;
         else {
             std::fprintf(stderr, "procwarden install: unknown option %s\n", arg.c_str());
             return 2;
         }
     }
 
-    // Hard prerequisite: the panel is built on graphify's report.
-    if (const int rc = require_graphify(); rc != 0) return rc;
+    // Graphify: installed by default, updated in place if already present.
+    if (const int rc = ensure_graphify(skip_graphify); rc != 0) return rc;
 
     const std::string daemon = daemon_path(self_path);
     if (daemon.empty()) {
@@ -244,7 +274,12 @@ int cmd_install(const std::vector<std::string>& args, const std::string& self_pa
                 plist.c_str(), no_start ? " (not loaded)" : "");
     std::printf("  [%s] .procwarden/ created\n", inited ? "x" : " ");
     std::printf("  [%s] graphify-out/ linked (read-only)\n", graph_report ? "x" : " ");
-    std::printf("next: procwarden run -- your-agent ...\n");
+    if (!no_setup && isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1) {
+        std::printf("\n");
+        cmd_setup({});  // first-run: every session vs specific agents
+    } else {
+        std::printf("next: procwarden setup --mode every|specific   # then procwarden run -- ...\n");
+    }
     return 0;
 }
 

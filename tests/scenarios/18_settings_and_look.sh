@@ -116,9 +116,10 @@ case "$SETTINGS_LOOK" in
 esac
 
 # --------------------------------------------------------------- graphify ----
-# install must refuse when the graphify library is missing (hard prerequisite).
+# install --skip-graphify must refuse when the graphify library is missing
+# (the default auto-installs it; --skip-graphify keeps the explicit gate).
 mkdir -p "$WORK/nobin"
-OUT="$(PATH="$WORK/nobin" "$BIN/procwarden" install 2>&1)"
+OUT="$(PATH="$WORK/nobin" "$BIN/procwarden" install --skip-graphify 2>&1)"
 RC=$?
 if [ $RC -ne 0 ] && echo "$OUT" | grep -qi "graphify must be installed first"; then
     pass "install refuses without graphify (exit $RC)"
@@ -133,7 +134,7 @@ echo "$OUT" | grep -q "pip install graphify" &&
 
 # With graphify present it gets further (we stop before touching launchd).
 if have_graphify; then
-    OUT="$("$BIN/procwarden" install --no-start --no-init 2>&1)"
+    OUT="$("$BIN/procwarden" install --no-start --no-init --skip-graphify 2>&1)"
     case "$OUT" in
         *"graphify library: found on PATH"*) pass "checklist reports graphify as found" ;;
         *) fail "checklist without graphify line: $OUT" ;;

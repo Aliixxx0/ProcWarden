@@ -8,6 +8,10 @@
 #include "theme.hpp"
 #include "pw/os/signals.hpp"
 
+#ifndef PW_VERSION
+#define PW_VERSION "unknown"
+#endif
+
 namespace {
 
 // Global look flags, accepted by every command:
@@ -60,7 +64,7 @@ void usage() {
         "\n"
         "  init [--storage local|shared] [--force]\n"
         "                                create .procwarden/ in this project\n"
-        "  install [--no-start] [--no-init]\n"
+        "  install [--no-start] [--no-init] [--skip-graphify]\n"
         "                                LaunchAgent + editor panel + init\n"
         "  uninstall [--purge]          reverse install\n"
         "\n"
@@ -72,11 +76,14 @@ void usage() {
         "  history [--days N] [--json] what the baselines learned, with a chart\n"
         "\n"
         "  colours: --color=always|never|auto  (or set NO_COLOR in the environment)\n"
+        "  --version | -V                print the ProcWarden version\n"
         "\n"
         "  watch [--json] [--no-procs] [--interval MS]  live dashboard from the daemon\n"
         "                                --json --no-procs = lean lines, no process rows\n"
         "  status [--json]                  one-line status (works without daemon)\n"
         "  discover [--project DIR]         list sessions.json candidates (read-only)\n"
+        "  setup [--mode every|specific] [--agents a,b,c] [--write]\n"
+        "                                first-run: every session vs specific agents\n"
         "  top                              ncurses process view\n"
         "\n"
         "  ctl kill <session|pid> --confirm   terminate a session\n"
@@ -104,6 +111,10 @@ int main(int argc, char** argv) {
         usage();
         return args.empty() ? 2 : 0;
     }
+    if (args.size() == 1 && (args[0] == "--version" || args[0] == "-V" || args[0] == "version")) {
+        std::printf("ProcWarden %s\n", PW_VERSION);
+        return 0;
+    }
 
     const std::string command = args[0];
     const std::vector<std::string> rest(args.begin() + 1, args.end());
@@ -122,6 +133,7 @@ int main(int argc, char** argv) {
     if (command == "top") return pw::cmd_top(rest);
     if (command == "install") return pw::cmd_install(rest, argv[0]);
     if (command == "uninstall") return pw::cmd_uninstall(rest, argv[0]);
+    if (command == "setup") return pw::cmd_setup(rest);
 
     std::fprintf(stderr, "procwarden: unknown command '%s'\n", command.c_str());
     usage();
