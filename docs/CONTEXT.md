@@ -81,6 +81,7 @@ keep it honest.
 | 4 | `pw-sim` (app/agent/devserver/watcher/demo, pipes, SIGUSR1 leak, `setsid` escape) | done; workers `exec` (DEV-005) |
 | 5 | launcher `procwarden run` | done, scenario 11 |
 | 6 | daemon (monitor / command / enforcer threads, registry restore) | done, scenarios 02–04 |
+| 6b | session discovery: pure matcher (`cwd`/`comm`/`argv` rules), read-only `discover`, consent adoption via `OP_ADOPT` (narrows DEV-007, new DEV-009) | done, scenario 23 |
 | 7 | `.procwarden/` + `init --storage` + history prune | done, tested |
 | 7b | `procwarden settings` + `set ram\|agents\|errors\|policy\|alerts\|range\|idle\|cleanup\|notify\|sample\|growth\|grace\|budget-cap\|band-worse\|band-better\|ratio\|ratio-hold\|swapout\|baseline-days` (each validates before writing, then reloads the daemon) | done, scenarios 18/19/21 |
 | 7c | `procwarden history` (chart + what the baselines concluded) and `procwarden doctor` (11 checks, `--json`, exit 1 on failure) | done, scenario 19 |
@@ -93,7 +94,7 @@ keep it honest.
 | 12c | `top` keys: arrows, `p`/`r`, `x` (asks), `X` (force), `q`/`Q`, `Esc Esc` → "Are you sure?" | done, pty-tested |
 | 12d | `install` refuses until **graphify** is installed, then reports it in the checklist | done, scenario 18 |
 | 12e | `watch --json --no-procs` for the IDE: `procs` stays but empty, 49.7 KB → 1.5 KB per line (documented in PROTOCOL §3) | done, scenario 21 |
-| 13 | scenarios, `procwardend --record`, `pw-eval`, docs | done, this file |
+| 13 | scenarios, `procwardend --record`, `pw-eval` (false/missed triggers, overshoot **and** the escape share: 5/5, 100 %), docs | done, this file |
 
 ---
 
@@ -239,10 +240,13 @@ same files. After merging, verify both branches: `ci.yml` triggers on
 
 Nothing here is a stub in delivered code — these are decisions to revisit:
 
-* **Session discovery** is consent-only (`ctl adopt`); the daemon deliberately
-  does not scan the process table for candidates (DEV-007). If someone needs
-  "Start watching" auto-discovery from `sessions.json`, implement it with an
-  explicit consent round-trip.
+* **Session discovery is client-side and read-only by design** (DEV-009
+  narrows DEV-007): `procwarden discover` lists candidates from
+  `sessions.json`, `ctl adopt --id … --pid …` takes consent — the daemon still
+  never walks the process table, and it refuses a pgid a live session already
+  owns. Not done on purpose: `discover` has no `--json` output, it does not
+  filter out already-tracked processes (that would need shm coupling), and
+  `match.cwd` needs an absolute path (no `~`).
 * **No `ForkExec` wrapper class**: `fork`/`execvp` are called raw in
   `cmd_run`, `pw-sim`, and `run_shell`. If the grader wants a named wrapper,
   extract one and point it at those three call sites.
