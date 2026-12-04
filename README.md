@@ -23,13 +23,35 @@ signals and pipes, and System V message queues and shared memory. `std::thread`,
 
 ---
 
+## Install
+
+**Homebrew** (builds the `release` preset from source, no bottle):
+
+```sh
+brew tap Aliixxx0/procwarden
+brew install procwarden
+```
+
+or download a **prebuilt release** tarball from
+[GitHub Releases](https://github.com/Aliixxx0/ProcWarden/releases) (arm64 macOS).
+
+Check the version once it is on your `PATH`:
+
+```sh
+procwarden --version    # e.g. "ProcWarden 0.2.0"
+```
+
+The current release is **v0.2.0**.
+
+---
+
 ## Build
 
 ```sh
 cmake --preset release          # or: debug, ubsan, tsan
 cmake --build --preset release
 ./build/release/bin/pw-tests    # unit tests (doctest), incl. tests/unit/lab_check.cpp
-bash tests/scenarios/run_all.sh # scenario tests (23 scripts, ~8 min)
+bash tests/scenarios/run_all.sh # scenario tests (24 scripts, ~8 min)
 ```
 
 Binaries land in `build/<preset>/bin/`:
