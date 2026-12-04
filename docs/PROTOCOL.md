@@ -88,6 +88,15 @@ when stdout closes (`EPIPE`).
 `pressure` is one of `normal`, `warning`, `critical`. `band` is one of
 `GREEN`, `YELLOW`, `ORANGE`, `RED`.
 
+**Lean stream — `watch --json --no-procs`.** The `procs` rows are up to 512
+process objects (~100 KB of every line), which an IDE panel usually does not
+need. `--no-procs` keeps every other key and leaves **`procs` present but
+empty** (`"procs":[]`), so readers can test `d["procs"].length` without a key
+existence check; `escaped` still reports the real count. The flag only exists
+with `--json` (without it the dashboard never printed rows, so the CLI rejects
+it with exit 2). `status --json`, `watch` without `--json`, and `top` are
+unaffected and always carry the full rows.
+
 The stream is a superset of the example above so one reader can drive every
 command; the extra keys are:
 
@@ -128,6 +137,11 @@ and sends `SETTINGS_RELOAD` so a running daemon picks it up:
 | `notify` | `set notify on\|off` | macOS notification when the band worsens or an action fires (off by default) |
 | `alerts`, `normal_range`, `idle_seconds`, `cleanup` | `set alerts …`, `set range 5-9`, `set idle 120`, `set cleanup always-ask` | reminders, the normal range, when a lane counts as idle; `cleanup` only accepts `always-ask` |
 | `enforce` | `set policy observe\|enforce` | `observe` (default) only logs what it would do |
+| `band_worse_samples`, `band_better_samples` | `set band-worse 1-100`, `set band-better 1-100` | hysteresis: samples a band must stay worse before it drops, and samples it must stay better (plus `band_margin_points`) before it recovers |
+| `ratio_threshold`, `ratio_hold_s` | `set ratio 1.0-10.0`, `set ratio-hold 1-600` | "N times usual" before the UI says so, and how many seconds it must stay there |
+| `swapout_hits`, `swapout_window` | `set swapout <hits>/<window>` (each 1-20, `hits <= window`, e.g. `5/10`) | swap-out samples needed inside that many samples to push the band up |
+| `baseline_days` | `set baseline-days 1-365` | how far back the "normal range" looks |
+| `sample_interval_ms`, `grace_ms`, `growth_mb_s`, `budget_cap_percent` | `set sample 200-60000`, `set grace 1-3600`, `set growth 0.1-1000`, `set budget-cap 1-100` | sampling rate, SIGTERM grace, growth threshold, budget ceiling |
 
 `procwarden settings [--json]` prints all of them with a plain-language
 explanation of what each one changes.
@@ -172,7 +186,7 @@ contract: adding a field is fine, removing one means bumping `schema`.
 | Command | Shape |
 |---|---|
 | `status --json` | the §3 stream object; when the daemon is down it falls back to `{"daemon":false,…}` built from local samples |
-| `watch --json [--once]` | the §3 stream, one line per interval; `--once` prints exactly one line and exits by itself |
+| `watch --json [--once] [--no-procs]` | the §3 stream, one line per interval; `--once` prints exactly one line and exits by itself; `--no-procs` leaves `procs` present but empty (§3) |
 | `settings --json` | all config keys plus `config_path` and `detected:{ram_gb,used_gb,swap_gb,cache_gb}` |
 | `doctor --json` | `{"ok","warn","fail","checks":[{check,status,detail}]}` with `status` in `ok\|warn\|fail`; exit status is 1 when `fail > 0` |
 | `history --json` | `{"days","files","samples","first","last","used_gb":{min,avg,max},"swap_gb":{max},"range":{low_gb,high_gb,mode,learned},"series":[[t,used_gb,swap_gb]]}` |

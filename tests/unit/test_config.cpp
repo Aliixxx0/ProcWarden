@@ -148,3 +148,63 @@ TEST_CASE("notify is off by default, round trips, and cannot break validation") 
     CHECK_FALSE(off.notify);
     CHECK_FALSE(off.to_json().value("notify", true));
 }
+
+TEST_CASE("the band/ratio/swapout/baseline set keys round trip and validate") {
+    // Defaults are the brief's numbers: 3 worse, 10 better, 2x for 30 s,
+    // 5 of 10 swap-out samples, 14 days of history.
+    const pw::Config d = pw::Config::defaults();
+    CHECK(d.band_worse_samples == 3);
+    CHECK(d.band_better_samples == 10);
+    CHECK(d.ratio_threshold == doctest::Approx(2.0));
+    CHECK(d.ratio_hold_s == 30);
+    CHECK(d.swapout_hits == 5);
+    CHECK(d.swapout_window == 10);
+    CHECK(d.baseline_days == 14);
+
+    // `procwarden set band-worse 7` etc. writes JSON keys Config reads back.
+    pw::Config c;
+    c.apply_json(nlohmann::json::parse(
+        R"({"band_worse_samples":7,"band_better_samples":25,"ratio_threshold":3.5,
+            "ratio_hold_s":45,"swapout_hits":4,"swapout_window":12,"baseline_days":30})"));
+    CHECK(c.band_worse_samples == 7);
+    CHECK(c.band_better_samples == 25);
+    CHECK(c.ratio_threshold == doctest::Approx(3.5));
+    CHECK(c.ratio_hold_s == 45);
+    CHECK(c.swapout_hits == 4);
+    CHECK(c.swapout_window == 12);
+    CHECK(c.baseline_days == 30);
+    CHECK_FALSE(c.validate().has_value());
+
+    // ...and every one of them shows up in `settings --json`.
+    const nlohmann::json out = c.to_json();
+    CHECK(out.value("band_worse_samples", 0) == 7);
+    CHECK(out.value("band_better_samples", 0) == 25);
+    CHECK(out.value("ratio_hold_s", 0) == 45);
+    CHECK(out.value("swapout_hits", 0) == 4);
+    CHECK(out.value("swapout_window", 0) == 12);
+    CHECK(out.value("baseline_days", 0) == 30);
+    CHECK(out.value("ratio_threshold", 0.0) == doctest::Approx(3.5));
+
+    // Out-of-range values are refused before they reach the file: `set` exits
+    // 2 with a readable message, and Config::validate() rejects them too.
+    const char* bad_values[] = {R"({"band_worse_samples":0})",
+                                R"({"band_worse_samples":101})",
+                                R"({"band_better_samples":0})",
+                                R"({"band_better_samples":101})",
+                                R"({"ratio_threshold":0.5})",
+                                R"({"ratio_threshold":12.0})",
+                                R"({"ratio_hold_s":0})",
+                                R"({"ratio_hold_s":601})",
+                                R"({"swapout_hits":21})",
+                                R"({"swapout_window":21})",
+                                R"({"swapout_hits":15,"swapout_window":10})",
+                                R"({"baseline_days":0})",
+                                R"({"baseline_days":366})"};
+    for (const char* bad : bad_values) {
+        pw::Config wrong;
+        wrong.apply_json(nlohmann::json::parse(bad));
+        auto e = wrong.validate();
+        bool rejected = e.has_value() && e->code == EINVAL;
+        CHECK_MESSAGE(rejected, bad);
+    }
+}

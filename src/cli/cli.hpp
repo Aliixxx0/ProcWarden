@@ -7,6 +7,7 @@
 #include "pw/config.hpp"
 #include "pw/ipc/protocol.hpp"
 #include "pw/ipc/status_table.hpp"
+#include "pw/ipc/stream.hpp"
 #include "pw/os/msgq.hpp"
 #include "pw/os/shm.hpp"
 
@@ -40,7 +41,8 @@ std::string hash_hex(uint64_t hash);
 // Absolute path of an executable on PATH, or "" (used by install and doctor).
 std::string which_command(const std::string& name);
 void cli_sleep_ms(int ms);
-std::string status_to_json(const StatusTable& t);
+// status_to_json() is declared in pw/ipc/stream.hpp - its single definition
+// lives in src/ipc/stream.cpp (CONTEXT §5 warns against a second one).
 void draw_dashboard(const StatusTable& t);
 void print_status_line(const StatusTable& t);
 
