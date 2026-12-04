@@ -38,10 +38,33 @@ struct CleanupItem {
     bool whole_session = false;  // safe to signal the process group
 };
 
+// One process row offered to the planner as a possible stray Biome linter
+// process. The daemon gathers these (libproc + KERN_PROCARGS2); the decision
+// itself is the pure is_stray_biome_process() below, so the whole path is
+// unit-testable without touching the process table.
+struct StrayProc {
+    int32_t pid = 0;
+    uint64_t start_sec = 0;
+    uint64_t start_usec = 0;
+    uint64_t footprint = 0;  // ri_phys_footprint of the row, summed into the item
+    std::string exe;         // resolved executable path (proc_pidpath/argv[0])
+    std::vector<std::string> argv;
+    std::string cwd;
+};
+
+// Pure, syscall-free: does this row describe a stray Biome linter process
+// (server or LSP proxy)? The executable's basename must be exactly "biome"
+// and argv must carry a biome-server marker (__run_server or lsp-proxy) as a
+// real argument. Apple's Biome-framework daemons (biometrickitd, biomed) and
+// anything under /System or /usr are rejected outright - never ours to signal
+// (safety invariant 7).
+bool is_stray_biome_process(const std::string& exe, const std::vector<std::string>& argv);
+
 struct CleanupInput {
     std::vector<Session> sessions;
     std::vector<PortInfo> ports;
     std::vector<CacheInfo> caches;
+    std::vector<StrayProc> strays;  // candidates; filtered by is_stray_biome_process
     std::vector<std::string> include;
     bool include_ram = true;
     bool include_disk = true;
